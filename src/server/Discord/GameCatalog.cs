@@ -173,6 +173,12 @@ public static class GameCatalog
             ]
         },
 
+        [GameId.GODFATHER2] = new()
+        {
+            Title = "The Godfather II",
+            Fields = [],
+        },
+
         [GameId.CNCRA3] = new()
         {
             Title = "Command & Conquest: Red Alert 3",

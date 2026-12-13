@@ -276,10 +276,14 @@ public class TheaterHandler
 
     private async Task HandleGDAT(Packet request)
     {
-        if (!string.IsNullOrEmpty(request["USER"]))
+        var hasUserName = !string.IsNullOrEmpty(request["USER"]);
+        var hasUserId = ulong.TryParse(request["UID"], out var friendUid) && friendUid != 0;
+        if (hasUserName || hasUserId)
         {
-            // Game a friend is in (BF1943 squad invite fallback); the lookup only completes after GDAT, GDET and one PDAT per player
-            var friendGame = _sharedCache.FindGameWithPlayer(_session!.PartitionId, request["USER"], request["TYPE"]);
+            // Game a friend is in (BF1943 squad invite fallback, Godfather 2 "join friend"); the lookup only completes after GDAT, GDET and one PDAT per player
+            var friendGame = hasUserName
+                ? _sharedCache.FindGameWithPlayer(_session!.PartitionId, request["USER"], request["TYPE"])
+                : _sharedCache.FindGameWithPlayerByUid(_session!.PartitionId, friendUid);
             if (friendGame is null || friendGame.TheaterConnection is null || !friendGame.CanJoin)
             {
                 await _conn.SendPacket(TheaterError(request.Type, request["TID"], "ngam"));
@@ -288,18 +292,7 @@ public class TheaterHandler
 
             await SendGameData(request, friendGame);
             await SendGDET(request, friendGame);
-            foreach (var player in friendGame.ConnectedPlayers.Values)
-            {
-                await _conn.SendPacket(new("PDAT", TheaterTransmissionType.OkResponse, 0)
-                {
-                    ["TID"] = request["TID"],
-                    ["LID"] = $"{friendGame.LID}",
-                    ["GID"] = $"{friendGame.GID}",
-                    ["PID"] = $"{player.PID}",
-                    ["NAME"] = player.User.Username,
-                    ["UID"] = $"{player.User.UserId}",
-                });
-            }
+            await SendPlayerData(request, friendGame);
             return;
         }
 
@@ -322,6 +315,27 @@ public class TheaterHandler
 
         await SendGameData(request, game);
         await SendGDET(request, game);
+        // The client's lookup only completes (and a join can only start) after one PDAT per player reported in AP
+        if (game.PartitionId.EndsWith("/GODFATHER2", StringComparison.Ordinal))
+        {
+            await SendPlayerData(request, game);
+        }
+    }
+
+    private async Task SendPlayerData(Packet request, GameServerListing game)
+    {
+        foreach (var player in game.ConnectedPlayers.Values)
+        {
+            await _conn.SendPacket(new("PDAT", TheaterTransmissionType.OkResponse, 0)
+            {
+                ["TID"] = request["TID"],
+                ["LID"] = $"{game.LID}",
+                ["GID"] = $"{game.GID}",
+                ["PID"] = $"{player.PID}",
+                ["NAME"] = player.User.Username,
+                ["UID"] = $"{player.User.UserId}",
+            });
+        }
     }
 
     private async Task SendGDET(Packet request, GameServerListing game)
@@ -439,7 +453,7 @@ public class TheaterHandler
             ["FAVORITE-PLAYERS"] = $"{0}",
             ["NUM-GAMES"] = $"{_sharedCache.GetPartitionServers(_session.PartitionId).Length}"
         };
-        
+
         await _conn.SendPacket(new Packet("LDAT", TheaterTransmissionType.OkResponse, 0, lobbyData));
     }
 
@@ -516,18 +530,26 @@ public class TheaterHandler
                 response.Add("B-U-Mission", game.Data["B-U-Mission"] ?? string.Empty);
                 break;
             case "GODFATHER2":
-                response.Add("B-U-DonFlow", game.Data["B-U-DonFlow"] ?? "0");
-                response.Add("B-U-DonMode", game.Data["B-U-DonMode"] ?? "0");
-                response.Add("B-U-DonWager", game.Data["B-U-DonWager"] ?? "0");
-                response.Add("B-U-IsStrictNAT", game.Data["B-U-IsStrictNAT"] ?? "0");
-                response.Add("B-U-MapHash", game.Data["B-U-MapHash"] ?? "0");
-                response.Add("B-U-MatchTypeIndex", game.Data["B-U-MatchTypeIndex"] ?? "0");
-                response.Add("B-U-ModeIdx", game.Data["B-U-ModeIdx"] ?? "0");
-                response.Add("B-U-ModeRequested", game.Data["B-U-ModeRequested"] ?? "0");
-                response.Add("B-U-PackedAttributes", game.Data["B-U-PackedAttributes"] ?? "0");
-                response.Add("B-U-RoundScore", game.Data["B-U-RoundScore"] ?? "0");
-                response.Add("B-U-ScoreLimit", game.Data["B-U-ScoreLimit"] ?? "0");
-                response.Add("B-U-WeaponIdx", game.Data["B-U-WeaponIdx"] ?? "0");
+                response.Add("B-U-DonFlow", game.Data.GetValueOrDefault("B-U-DonFlow", "0"));
+                response.Add("B-U-DonMode", game.Data.GetValueOrDefault("B-U-DonMode", "0"));
+                response.Add("B-U-DonWager", game.Data.GetValueOrDefault("B-U-DonWager", "0"));
+                response.Add("B-U-IsStrictNAT", game.Data.GetValueOrDefault("B-U-IsStrictNAT", "0"));
+                response.Add("B-U-MapHash", game.Data.GetValueOrDefault("B-U-MapHash", "0"));
+                response.Add("B-U-MatchTypeIndex", game.Data.GetValueOrDefault("B-U-MatchTypeIndex", "0"));
+                response.Add("B-U-ModeIdx", game.Data.GetValueOrDefault("B-U-ModeIdx", "0"));
+                response.Add("B-U-ModeRequested", game.Data.GetValueOrDefault("B-U-ModeRequested", "0"));
+                response.Add("B-U-PackedAttributes", game.Data.GetValueOrDefault("B-U-PackedAttributes", "0"));
+                // The in-game browser (UIOnlineMenu::AddGame) and PlayNow matching (IsRanked) both read RankedMatch
+                response.Add("B-U-RankedMatch", game.Data.GetValueOrDefault("B-U-RankedMatch", "0"));
+                response.Add("B-U-RoundScore", game.Data.GetValueOrDefault("B-U-RoundScore", "0"));
+                response.Add("B-U-ScoreLimit", game.Data.GetValueOrDefault("B-U-ScoreLimit", "0"));
+                response.Add("B-U-WeaponIdx", game.Data.GetValueOrDefault("B-U-WeaponIdx", "0"));
+
+                // Pass through any other attribute the host published so the browser sees what the host set
+                foreach (var (key, value) in game.Data)
+                {
+                    if (key.StartsWith("B-U-") && value is not null) response[key] = value;
+                }
                 break;
             case "LOTR":
                 response.Add("B-U-LevelKey", game.Data["B-U-LevelKey"]);
@@ -647,6 +669,15 @@ public class TheaterHandler
 
         await _sharedCache.AddGameListing(game, request.DataDict);
 
+        _logger.LogInformation("Game {Gid} created in '{PartitionId}' with JOIN={Join}", game.GID, game.PartitionId, request["JOIN"]);
+
+        // Godfather 2 creates its lobby with the join mode already set (JOIN=O is open) and only sends UGAM when the mode
+        // changes later, so waiting for a UGAM would leave an open lobby unlisted and unjoinable.
+        if (game.PartitionId.EndsWith("/GODFATHER2", StringComparison.Ordinal) && request["JOIN"] == "O")
+        {
+            game.CanJoin = true;
+        }
+
         var response = new Dictionary<string, string>
         {
             ["TID"] = $"{request["TID"]}",
@@ -745,6 +776,7 @@ public class TheaterHandler
 
         if (game.UID == _session.User.UserId)
         {
+            _logger.LogInformation("Game {Gid} updated by host, JOIN={Join}", gid, request["JOIN"]);
             _sharedCache.UpsertGameServerDataByGid(gid, request.DataDict);
 
             if (!string.IsNullOrWhiteSpace(request["JOIN"]))

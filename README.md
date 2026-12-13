@@ -20,6 +20,7 @@ Lord of the Rings Conquest | Online        | Requires PC or mod on PS3 to host p
 Battlefield Bad Company 2  | COOP Only     | **Requires Onslaught DLC**. No servers for regular multiplayer.
 Battlefield 1943           | Online        | Requires [Beachmod](https://beachmod.net/) to host servers.
 Battlefield Bad Company    | Online        | Requires [Beachmod](https://beachmod.net/) to host servers.
+The Godfather II           | Online        | Tested on RPCS3 only.
 
 ## RPCS3 Configuration
 
@@ -27,7 +28,7 @@ Battlefield Bad Company    | Online        | Requires [Beachmod](https://beachmo
 1. Enable UPNP
 1. Set `IP/Hosts switches` to the following:
 
-> `theater.ps3.arcadia=152.53.15.83&&bfbc2-ps3.fesl.ea.com=152.53.15.83&&beach-ps3.fesl.ea.com=152.53.15.83&&mercs2-ps3.fesl.ea.com=152.53.15.83&&mohair-ps3.fesl.ea.com=152.53.15.83&&lotr-pandemic-ps3.fesl.ea.com=152.53.15.83`
+> `theater.ps3.arcadia=152.53.15.83&&bfbc2-ps3.fesl.ea.com=152.53.15.83&&beach-ps3.fesl.ea.com=152.53.15.83&&mercs2-ps3.fesl.ea.com=152.53.15.83&&mohair-ps3.fesl.ea.com=152.53.15.83&&lotr-pandemic-ps3.fesl.ea.com=152.53.15.83&&godfather2-ps3.fesl.ea.com=152.53.15.83`
 
 ## PS3 Configuration
 
@@ -94,7 +95,6 @@ Game                          | Notes
 Command & Conquer Red Alert 3 | Can host, joining is problematic
 Army of Two                   | Can start lobby, nobody can join
 Army of Two: 40th Day         | Can start lobby, nobody can join
-Godfather 2                   | Can start lobby, nobody can join
 Team Fortress 2               | No servers
 Need for Speed: Carbon        | No servers
 Need for Speed: Pro Street    | No servers

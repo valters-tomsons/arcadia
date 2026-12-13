@@ -102,8 +102,8 @@ public sealed class Database
     {
         if (!_initialized) return;
 
-            using var conn = _serviceProvider.GetRequiredService<IDbConnection>();
-            conn.Execute("INSERT INTO server_startup DEFAULT VALUES");
+        using var conn = _serviceProvider.GetRequiredService<IDbConnection>();
+        conn.Execute("INSERT INTO server_startup DEFAULT VALUES");
     }
 
     public void RecordOnslaughtCompletion(OnslaughtLevelCompleteMessage[] messages)
@@ -260,6 +260,56 @@ public sealed class Database
         catch (Exception e)
         {
             _logger.LogError(e, "Failed to update stats: {Message}", e.Message);
+        }
+    }
+
+    public record TopStatRow(ulong UserId, string Username, string Value, Dictionary<string, string> Extra);
+
+    /// <summary>Leaderboard: players of the partition ordered by a stat, 1-based inclusive rank range.</summary>
+    public IReadOnlyList<TopStatRow> GetTopStats(string partitionId, string key, int minRank, int maxRank, bool descending, string[] extraKeys)
+    {
+        if (!_initialized || maxRank < minRank || minRank < 1) return [];
+
+        var subdomain = partitionId.Split('/').LastOrDefault();
+        if (string.IsNullOrWhiteSpace(subdomain)) return [];
+
+        try
+        {
+            using var conn = _serviceProvider.GetRequiredService<IDbConnection>();
+
+            var order = descending ? "DESC" : "ASC";
+            var rows = conn.Query(
+            $"""
+            SELECT u.UserId AS UserId, s.Username AS Username, s.Platform AS Platform, s.Value AS Value
+            FROM stats s
+            JOIN users u ON u.Username = s.Username AND u.Platform = s.Platform
+            WHERE s.Subdomain = @Subdomain AND s.Key = @Key
+            ORDER BY CAST(s.Value AS REAL) {order}, s.Username ASC
+            LIMIT @Limit OFFSET @Offset
+            """,
+            new { Subdomain = subdomain, Key = key, Limit = maxRank - minRank + 1, Offset = minRank - 1 }).ToList();
+
+            var result = new List<TopStatRow>();
+            foreach (var row in rows)
+            {
+                var extra = new Dictionary<string, string>();
+                if (extraKeys.Length > 0)
+                {
+                    var extras = conn.Query(
+                        "SELECT Key, Value FROM stats WHERE Username = @Username AND Platform = @Platform AND Subdomain = @Subdomain AND Key IN @Keys",
+                        new { Username = (string)row.Username, Platform = (string)row.Platform, Subdomain = subdomain, Keys = extraKeys });
+                    foreach (var e in extras) extra[(string)e.Key] = (string)e.Value;
+                }
+
+                result.Add(new TopStatRow((ulong)(long)row.UserId, (string)row.Username, (string)row.Value, extra));
+            }
+
+            return result;
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Failed to get top stats: {Message}", e.Message);
+            return [];
         }
     }
 

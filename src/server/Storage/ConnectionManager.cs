@@ -133,6 +133,11 @@ public class ConnectionManager(ILogger<ConnectionManager> logger, Database db)
         return _connections.SingleOrDefault(x => x.LKEY == lkey);
     }
 
+    public PlasmaSession[] FindPresenceSubscribers(string partitionId, ulong uid)
+    {
+        return [.. _connections.Where(x => x.PartitionId == partitionId && x.User.UserId != uid && x.PresenceSubscriptions.Contains(uid))];
+    }
+
     public PlasmaSession? FindSessionByUID(ulong uid)
     {
         return _connections.SingleOrDefault(x => x.User.UserId == uid);

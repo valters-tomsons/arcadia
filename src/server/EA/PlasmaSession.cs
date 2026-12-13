@@ -14,4 +14,8 @@ public class PlasmaSession
     public long PID { get; set; }
     public long EGAM_TID { get; set; }
 
+    public string PresenceShow { get; set; } = "chat";
+    public string PresenceText { get; set; } = string.Empty;
+    public bool PresenceJoinable { get; set; }
+    public HashSet<ulong> PresenceSubscriptions { get; } = [];
 }
