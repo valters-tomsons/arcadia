@@ -76,6 +76,8 @@ public class FeslHandler
             ["acct/LookupUserInfo"] = HandleLookupUserInfo,
             ["acct/NuLookupUserInfo"] = HandleLookupUserInfo,
             ["acct/NuGetEntitlements"] = HandleNuGetEntitlements,
+            ["acct/NuGetEntitlementCount"] = HandleNuGetEntitlementCount,
+            ["acct/NuEntitleUser"] = HandleNuEntitleUser,
             ["acct/GetEntitlementByBundle"] = HandleGetEntitlementByBundle,
             ["subs/GetEntitlementByBundle"] = HandleGetEntitlementByBundle,
             ["acct/GetLockerURL"] = HandleGetLockerUrl,
@@ -93,7 +95,7 @@ public class FeslHandler
             ["acct/GetTelemetryToken"] = HandleGetTelemetryToken,
 
             // Don't warn for known safe stubs
-            ["pres/SetPresenceStatus"] = AcknowledgeRequest,
+            ["pres/SetPresenceStatus"] = HandleSetPresenceStatus,
             ["acct/NuGrantEntitlement"] = AcknowledgeRequest,
             ["xmsg/ModifySettings"] = AcknowledgeRequest,
             ["mtrx/ReportMetrics"] = AcknowledgeRequest,
@@ -126,6 +128,7 @@ public class FeslHandler
         if (_session is not null)
         {
             await _sharedCache.RemovePlasmaSession(_session);
+            await BroadcastPresence(_session, "disc");
         }
 
         _logger.LogInformation("Closing FESL connection: {clientEndpoint} | {name}", clientEndpoint, _session?.User.Username);
@@ -403,12 +406,46 @@ public class FeslHandler
 
     private async Task HandleGetTopNAndStats(Packet request)
     {
-        var responseData = new Dictionary<string, string>
+        var responseData = new Dictionary<string, string> { { "TXN", request.TXN } };
+
+        _ = int.TryParse(request["minRank"], out var minRank);
+        _ = int.TryParse(request["maxRank"], out var maxRank);
+        _ = int.TryParse(request["rankOrder"], out var rankOrder);
+        _ = int.TryParse(request["keys.[]"], out var keyCount);
+        if (keyCount is < 0 or > 200) keyCount = 0;
+        if (maxRank - minRank > 200) maxRank = minRank + 200;
+
+        var extraKeys = new string[keyCount];
+        for (var i = 0; i < keyCount; i++) extraKeys[i] = request[$"keys.{i}"];
+
+        IReadOnlyList<Database.TopStatRow> rows = _session is null || string.IsNullOrEmpty(request["key"])
+            ? Array.Empty<Database.TopStatRow>()
+            : _db.GetTopStats(_session.PartitionId, request["key"], Math.Max(minRank, 1), maxRank, descending: rankOrder == 0, extraKeys);
+
+        responseData.Add("stats.[]", $"{rows.Count}");
+        for (var i = 0; i < rows.Count; i++)
         {
-            { "TXN", request.TXN },
-            { "stats.[]", "0" }, // rankCount
-            { "stats.0.addStats.[]", "0" } // statCount
-        };
+            var row = rows[i];
+            responseData.Add($"stats.{i}.rank", $"{Math.Max(minRank, 1) + i}");
+            responseData.Add($"stats.{i}.owner", $"{row.UserId}");
+            responseData.Add($"stats.{i}.name", row.Username);
+            responseData.Add($"stats.{i}.value", row.Value);
+            responseData.Add($"stats.{i}.text", row.Value);
+
+            // the client reads the additional stat count from entry 0 only, so every entry carries the full key list
+            responseData.Add($"stats.{i}.addStats.[]", $"{keyCount}");
+            for (var j = 0; j < keyCount; j++)
+            {
+                responseData.Add($"stats.{i}.addStats.{j}.key", extraKeys[j]);
+                responseData.Add($"stats.{i}.addStats.{j}.value", row.Extra.GetValueOrDefault(extraKeys[j]) ?? MissingStatValue);
+                responseData.Add($"stats.{i}.addStats.{j}.text", row.Extra.GetValueOrDefault(extraKeys[j]) ?? MissingStatValue);
+            }
+        }
+
+        if (rows.Count == 0)
+        {
+            responseData.Add("stats.0.addStats.[]", "0");
+        }
 
         var packet = new Packet(request.Type, FeslTransmissionType.SinglePacketResponse, request.Id, responseData);
         await _conn.SendPacket(packet);
@@ -455,21 +492,102 @@ public class FeslHandler
         await _conn.SendPacket(packet);
     }
 
+    private static Packet CreatePresenceEvent(PlasmaSession subject, string show, bool initial)
+    {
+        var data = new Dictionary<string, string>
+        {
+            { "TXN", "AsyncPresenceStatusEvent" },
+            { "owner.id", $"{subject.User.UserId}" },
+            { "owner.name", subject.User.Username },
+            { "owner.type", "1" },
+            { "initial", initial ? "1" : "0" },
+            { "status.show", show },
+            { "status.status", subject.PresenceText },
+            { "status.attributes.{joinable}", subject.PresenceJoinable ? "true" : "false" },
+            { "status.attributes.{voiceenabled}", "false" },
+            { "status.attributes.{passive}", "false" },
+            { "status.attributes.[]", "3" },
+        };
+
+        return new Packet("pres", FeslTransmissionType.SinglePacketRequest, 0, data);
+    }
+
+    private async Task BroadcastPresence(PlasmaSession subject, string show)
+    {
+        foreach (var subscriber in _sharedCache.FindPresenceSubscribers(subject.PartitionId, subject.User.UserId))
+        {
+            if (subscriber.FeslConnection is null) continue;
+
+            try
+            {
+                await subscriber.FeslConnection.SendPacket(CreatePresenceEvent(subject, show, initial: false));
+            }
+            catch (Exception e)
+            {
+                _logger.LogDebug(e, "Failed to deliver presence update to {User}", subscriber.User.Username);
+            }
+        }
+    }
+
+    private async Task HandleSetPresenceStatus(Packet request)
+    {
+        if (_session is null) throw new NotImplementedException();
+
+        var show = request["status.show"];
+        _session.PresenceShow = string.IsNullOrEmpty(show) ? "chat" : show;
+        _session.PresenceText = request["status.status"] ?? string.Empty;
+        _session.PresenceJoinable = request["status.attributes.{joinable}"] == "true";
+
+        await AcknowledgeRequest(request);
+        await BroadcastPresence(_session, _session.PresenceShow);
+    }
+
     private async Task HandlePresenceSubscribe(Packet request)
     {
         if (_session is null) throw new NotImplementedException();
 
+        _ = int.TryParse(request["requests.[]"], out var requestCount);
+        var watched = new List<(ulong UserId, string Name, PlasmaSession? Online)>();
+
+        for (var i = 0; i < requestCount; i++)
+        {
+            _ = ulong.TryParse(request[$"requests.{i}.userId"], out var userId);
+
+            // userId 0 = friend that has no account yet; answer it, but there is nothing to subscribe to
+            if (userId == 0)
+            {
+                watched.Add((0, string.Empty, null));
+                continue;
+            }
+
+            var online = _sharedCache.FindSessionByUID(userId);
+            var name = online?.User.Username ?? _db.FindUserById(userId)?.Username ?? string.Empty;
+            _session.PresenceSubscriptions.Add(userId);
+            watched.Add((userId, name, online));
+        }
+
         var responseData = new Dictionary<string, string>
         {
             { "TXN", "PresenceSubscribe" },
-            { "responses.0.outcome", "0" },
-            { "responses.[]", "1" },
-            { "responses.0.owner.type", "1" },
-            { "responses.0.owner.id", $"{_session.User.UserId}" },
+            { "responses.[]", $"{watched.Count}" },
         };
 
-        var packet = new Packet("pres", FeslTransmissionType.SinglePacketResponse, request.Id, responseData);
-        await _conn.SendPacket(packet);
+        for (var i = 0; i < watched.Count; i++)
+        {
+            responseData.Add($"responses.{i}.outcome", "0");
+            responseData.Add($"responses.{i}.owner.type", "1");
+            responseData.Add($"responses.{i}.owner.id", $"{watched[i].UserId}");
+            responseData.Add($"responses.{i}.owner.name", watched[i].Name);
+        }
+
+        await _conn.SendPacket(new Packet("pres", FeslTransmissionType.SinglePacketResponse, request.Id, responseData));
+
+        // The friends list only turns green after an initial async status event for each online friend
+        foreach (var (_, _, online) in watched)
+        {
+            if (online is null || online.PartitionId != _session.PartitionId) continue;
+            await _conn.SendPacket(CreatePresenceEvent(online, online.PresenceShow, initial: true));
+        }
     }
 
     private async Task HandleLookupUserInfo(Packet request)
@@ -630,7 +748,7 @@ public class FeslHandler
         var packet = new Packet(request.Type, FeslTransmissionType.SinglePacketResponse, request.Id, loginResponseData);
         await _conn.SendPacket(packet);
     }
-    
+
     private async Task HandleNuLoginPersona(Packet request)
     {
         var loginResponseData = new Dictionary<string, string>
@@ -676,6 +794,61 @@ public class FeslHandler
 
         var packet = new Packet(request.Type, FeslTransmissionType.SinglePacketResponse, request.Id, response);
         await _conn.SendPacket(packet);
+    }
+
+    private bool HasGodfather2PreOrder()
+    {
+        if (_session is null || !_session.PartitionId.EndsWith("/GODFATHER2", StringComparison.Ordinal)) return false;
+
+        var stats = _db.GetStatsByUser(_session.User, _session.PartitionId, ["entitlement_preorder"]);
+        return stats.TryGetValue("entitlement_preorder", out var value)
+            && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            && number > 0;
+    }
+
+    // Godfather 2's "keymaster" check (UIFrontend::CheckKeyCodeEntitled) reads `entitlementCount` from this reply;
+    // 0 or missing makes it prompt for a key code (NuEntitleUser), non-zero skips the prompt and unlocks the pre-order crew.
+    private async Task HandleNuGetEntitlementCount(Packet request)
+    {
+        var response = new Dictionary<string, string>()
+        {
+            { "TXN", request.TXN },
+            { "entitlementCount", HasGodfather2PreOrder() ? "1" : "0" },
+        };
+
+        var packet = new Packet(request.Type, FeslTransmissionType.SinglePacketResponse, request.Id, response);
+        await _conn.SendPacket(packet);
+    }
+
+    // Key redemption. The client treats a reply without an error as a valid key, error 180 as "already redeemed", and any other error as an invalid key.
+    private async Task HandleNuEntitleUser(Packet request)
+    {
+        if (_session is null || !_session.PartitionId.EndsWith("/GODFATHER2", StringComparison.Ordinal))
+        {
+            await SendError(request, 101);
+            return;
+        }
+
+        if (HasGodfather2PreOrder())
+        {
+            // client (UIFrontend::OnlineKeyCheckDoneCallback) re-checks the count on this code
+            await SendError(request, 180);
+            return;
+        }
+
+        var key = request["key"]?.Trim();
+        var expected = _settings.Value.Godfather2PreOrderKey;
+        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(expected) || !string.Equals(key, expected, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning("Invalid Godfather 2 key entered by {Username}", _session.User.Username);
+            await SendError(request, 101, "Invalid key");
+            return;
+        }
+
+        _db.UpdateStatsByUser(_session.User, _session.PartitionId, [("entitlement_preorder", 0, 1d)]);
+        _logger.LogInformation("{Username} redeemed the Godfather 2 pre-order key", _session.User.Username);
+
+        await AcknowledgeRequest(request);
     }
 
     private async Task HandleGetEntitlementByBundle(Packet request)

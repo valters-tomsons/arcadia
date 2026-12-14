@@ -92,6 +92,24 @@ public static class GameCatalog
         { "1680074377",  "Weathertop" },
     }.ToFrozenDictionary();
 
+    private static readonly FrozenDictionary<string, string> GodfatherModes = new Dictionary<string, string>
+    {
+        { "1", "Team Deathmatch" },
+        { "2", "Fire Starter" },
+        { "3", "Safe Cracker" },
+        { "4", "Assault" },
+    }.ToFrozenDictionary();
+
+    private static readonly FrozenDictionary<string, string> GodfatherMaps = new Dictionary<string, string>
+    {
+        { "-1082482982", "Oil Refinery" },
+        { "1087423538",  "Family Compound" },
+        { "-970174073",  "Mall" },
+        { "-866861019",  "Shipyard" },
+        { "-1597889783", "Rooftops" },
+        { "-1748405952", "Jungle Fortress" },
+    }.ToFrozenDictionary();
+
     public static readonly FrozenDictionary<GameId, GameInfo> Games = new Dictionary<GameId, GameInfo>
     {
         [GameId.BEACH] = new()
@@ -171,6 +189,17 @@ public static class GameCatalog
                 new("Map",      static s => Text(s, "B-U-Map")),
                 new("Gamemode", static s => Text(s, "B-U-GameType")),
             ]
+        },
+
+        [GameId.GODFATHER2] = new()
+        {
+            Title = "The Godfather II",
+            Fields =
+            [
+                new("Name", static s => Format.Sanitize(s.NAME)),
+                new("Mode", static s => Lookup(GodfatherModes, s, "B-U-ModeRequested")),
+                new("Map",  static s => Lookup(GodfatherMaps, s, "B-U-MapHash")),
+            ],
         },
 
         [GameId.CNCRA3] = new()
