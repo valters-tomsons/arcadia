@@ -70,4 +70,29 @@ public sealed class DbTests
         Assert.Equal(new Dictionary<string, double> { ["set"] = 1, ["high"] = 4, ["low"] = -1, ["inc"] = 4.5, ["dec"] = -3 }, stats);
         Assert.Empty(db.GetStatsByUser(user, "/ps3/BFBC2", keys));
     }
+
+    [Fact]
+    public void GetTopStats_OrdersByValueWithinRankRange()
+    {
+        double[] scores = [5, 30, 10, 20];
+        for (var i = 0; i < scores.Length; i++)
+        {
+            var user = db.GetOrCreateUser($"top{i}", "ps3", null);
+            db.UpdateStatsByUser(user, "/ps3/TOPSTATS", [("score", 0, scores[i]), ("kills", 0, i)]);
+        }
+
+        var other = db.GetOrCreateUser("topOther", "ps3", null);
+        db.UpdateStatsByUser(other, "/ps3/TOPOTHER", [("score", 0, 100)]);
+
+        var descending = db.GetTopStats("/ps3/TOPSTATS", "score", 1, 10, descending: true, ["kills"]);
+        Assert.Equal(["top1", "top3", "top2", "top0"], descending.Select(x => x.Username));
+        Assert.Equal(3, double.Parse(descending[1].Extra["kills"], System.Globalization.CultureInfo.InvariantCulture));
+
+        var ascending = db.GetTopStats("/ps3/TOPSTATS", "score", 2, 3, descending: false, []);
+        Assert.Equal(["top2", "top3"], ascending.Select(x => x.Username));
+        Assert.All(ascending, x => Assert.Empty(x.Extra));
+
+        Assert.Empty(db.GetTopStats("/ps3/TOPSTATS", "score", 3, 2, descending: true, []));
+        Assert.Empty(db.GetTopStats("/ps3/TOPSTATS", "score", 0, 2, descending: true, []));
+    }
 }
