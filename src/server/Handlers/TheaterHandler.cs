@@ -20,6 +20,12 @@ public class TheaterHandler
     // All games are created in a single lobby
     private const int LobbyId = 257;
 
+    private static readonly string[] Godfather2GameKeys =
+    [
+        "B-U-DonFlow", "B-U-DonMode", "B-U-DonWager", "B-U-IsStrictNAT", "B-U-MapHash", "B-U-MatchTypeIndex", "B-U-ModeIdx",
+        "B-U-ModeRequested", "B-U-PackedAttributes", "B-U-RankedMatch", "B-U-RoundScore", "B-U-ScoreLimit", "B-U-WeaponIdx",
+    ];
+
     private readonly FrozenDictionary<string, Func<Packet, Task>> _handlers;
 
     private PlasmaSession? _session;
@@ -277,7 +283,7 @@ public class TheaterHandler
     private async Task HandleGDAT(Packet request)
     {
         var hasUserName = !string.IsNullOrEmpty(request["USER"]);
-        var hasUserId = ulong.TryParse(request["UID"], out var friendUid) && friendUid != 0;
+        var hasUserId = ulong.TryParse(request["UID"], out var friendUid) && friendUid != 0 && Utils.IsGodfather2Partition(_session!.PartitionId);
         if (hasUserName || hasUserId)
         {
             // Game a friend is in (BF1943 squad invite fallback, Godfather 2 "join friend"); the lookup only completes after GDAT, GDET and one PDAT per player
@@ -316,7 +322,7 @@ public class TheaterHandler
         await SendGameData(request, game);
         await SendGDET(request, game);
         // The client's lookup only completes (and a join can only start) after one PDAT per player reported in AP
-        if (game.PartitionId.EndsWith("/GODFATHER2", StringComparison.Ordinal))
+        if (Utils.IsGodfather2Partition(game.PartitionId))
         {
             await SendPlayerData(request, game);
         }
@@ -530,22 +536,10 @@ public class TheaterHandler
                 response.Add("B-U-Mission", game.Data["B-U-Mission"] ?? string.Empty);
                 break;
             case "GODFATHER2":
-                response.Add("B-U-DonFlow", game.Data.GetValueOrDefault("B-U-DonFlow", "0"));
-                response.Add("B-U-DonMode", game.Data.GetValueOrDefault("B-U-DonMode", "0"));
-                response.Add("B-U-DonWager", game.Data.GetValueOrDefault("B-U-DonWager", "0"));
-                response.Add("B-U-IsStrictNAT", game.Data.GetValueOrDefault("B-U-IsStrictNAT", "0"));
-                response.Add("B-U-MapHash", game.Data.GetValueOrDefault("B-U-MapHash", "0"));
-                response.Add("B-U-MatchTypeIndex", game.Data.GetValueOrDefault("B-U-MatchTypeIndex", "0"));
-                response.Add("B-U-ModeIdx", game.Data.GetValueOrDefault("B-U-ModeIdx", "0"));
-                response.Add("B-U-ModeRequested", game.Data.GetValueOrDefault("B-U-ModeRequested", "0"));
-                response.Add("B-U-PackedAttributes", game.Data.GetValueOrDefault("B-U-PackedAttributes", "0"));
-                // The in-game browser (UIOnlineMenu::AddGame) and PlayNow matching (IsRanked) both read RankedMatch
-                response.Add("B-U-RankedMatch", game.Data.GetValueOrDefault("B-U-RankedMatch", "0"));
-                response.Add("B-U-RoundScore", game.Data.GetValueOrDefault("B-U-RoundScore", "0"));
-                response.Add("B-U-ScoreLimit", game.Data.GetValueOrDefault("B-U-ScoreLimit", "0"));
-                response.Add("B-U-WeaponIdx", game.Data.GetValueOrDefault("B-U-WeaponIdx", "0"));
+                // Attributes the client always reads (RankedMatch: UIOnlineMenu::AddGame and PlayNow's IsRanked); the host's values override them below
+                foreach (var key in Godfather2GameKeys) response.Add(key, "0");
 
-                // Pass through any other attribute the host published so the browser sees what the host set
+                // Pass through every attribute the host published so the browser sees what the host set
                 foreach (var (key, value) in game.Data)
                 {
                     if (key.StartsWith("B-U-") && value is not null) response[key] = value;
@@ -669,11 +663,11 @@ public class TheaterHandler
 
         await _sharedCache.AddGameListing(game, request.DataDict);
 
-        _logger.LogInformation("Game {Gid} created in '{PartitionId}' with JOIN={Join}", game.GID, game.PartitionId, request["JOIN"]);
+        _logger.LogDebug("Game {Gid} created in '{PartitionId}' with JOIN={Join}", game.GID, game.PartitionId, request["JOIN"]);
 
         // Godfather 2 creates its lobby with the join mode already set (JOIN=O is open) and only sends UGAM when the mode
         // changes later, so waiting for a UGAM would leave an open lobby unlisted and unjoinable.
-        if (game.PartitionId.EndsWith("/GODFATHER2", StringComparison.Ordinal) && request["JOIN"] == "O")
+        if (Utils.IsGodfather2Partition(game.PartitionId) && request["JOIN"] == "O")
         {
             game.CanJoin = true;
         }
@@ -776,7 +770,7 @@ public class TheaterHandler
 
         if (game.UID == _session.User.UserId)
         {
-            _logger.LogInformation("Game {Gid} updated by host, JOIN={Join}", gid, request["JOIN"]);
+            _logger.LogDebug("Game {Gid} updated by host, JOIN={Join}", gid, request["JOIN"]);
             _sharedCache.UpsertGameServerDataByGid(gid, request.DataDict);
 
             if (!string.IsNullOrWhiteSpace(request["JOIN"]))

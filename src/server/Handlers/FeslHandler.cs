@@ -85,6 +85,7 @@ public class FeslHandler
             ["recp/GetRecordAsMap"] = HandleGetRecordAsMap,
             ["asso/GetAssociations"] = HandleGetAssociations,
             ["pres/PresenceSubscribe"] = HandlePresenceSubscribe,
+            ["pres/SetPresenceStatus"] = HandleSetPresenceStatus,
             ["rank/GetStats"] = HandleGetStats,
             ["rank/GetStatsForOwners"] = HandleGetStats,
             ["rank/GetTopNAndStats"] = HandleGetTopNAndStats,
@@ -95,7 +96,6 @@ public class FeslHandler
             ["acct/GetTelemetryToken"] = HandleGetTelemetryToken,
 
             // Don't warn for known safe stubs
-            ["pres/SetPresenceStatus"] = HandleSetPresenceStatus,
             ["acct/NuGrantEntitlement"] = AcknowledgeRequest,
             ["xmsg/ModifySettings"] = AcknowledgeRequest,
             ["mtrx/ReportMetrics"] = AcknowledgeRequest,
@@ -128,7 +128,11 @@ public class FeslHandler
         if (_session is not null)
         {
             await _sharedCache.RemovePlasmaSession(_session);
-            await BroadcastPresence(_session, "disc");
+
+            if (Utils.IsGodfather2Partition(_session.PartitionId))
+            {
+                await BroadcastPresence(_session, "disc");
+            }
         }
 
         _logger.LogInformation("Closing FESL connection: {clientEndpoint} | {name}", clientEndpoint, _session?.User.Username);
@@ -535,11 +539,16 @@ public class FeslHandler
 
     private async Task HandleSetPresenceStatus(Packet request)
     {
-        if (_session is null) throw new NotImplementedException();
+        // Only Godfather 2 tracks presence; other games get the plain acknowledgement
+        if (_session is null || !Utils.IsGodfather2Partition(_session.PartitionId))
+        {
+            await AcknowledgeRequest(request);
+            return;
+        }
 
         var show = request["status.show"];
         _session.PresenceShow = string.IsNullOrEmpty(show) ? "chat" : show;
-        _session.PresenceText = request["status.status"] ?? string.Empty;
+        _session.PresenceText = request["status.status"];
         _session.PresenceJoinable = request["status.attributes.{joinable}"] == "true";
 
         await AcknowledgeRequest(request);
@@ -550,6 +559,27 @@ public class FeslHandler
     {
         if (_session is null) throw new NotImplementedException();
 
+        if (Utils.IsGodfather2Partition(_session.PartitionId))
+        {
+            await HandleGodfather2PresenceSubscribe(request, _session);
+            return;
+        }
+
+        var responseData = new Dictionary<string, string>
+        {
+            { "TXN", "PresenceSubscribe" },
+            { "responses.0.outcome", "0" },
+            { "responses.[]", "1" },
+            { "responses.0.owner.type", "1" },
+            { "responses.0.owner.id", $"{_session.User.UserId}" },
+        };
+
+        var packet = new Packet("pres", FeslTransmissionType.SinglePacketResponse, request.Id, responseData);
+        await _conn.SendPacket(packet);
+    }
+
+    private async Task HandleGodfather2PresenceSubscribe(Packet request, PlasmaSession session)
+    {
         _ = int.TryParse(request["requests.[]"], out var requestCount);
         var watched = new List<(ulong UserId, string Name, PlasmaSession? Online)>();
 
@@ -566,7 +596,7 @@ public class FeslHandler
 
             var online = _sharedCache.FindSessionByUID(userId);
             var name = online?.User.Username ?? _db.FindUserById(userId)?.Username ?? string.Empty;
-            _session.PresenceSubscriptions.Add(userId);
+            session.PresenceSubscriptions.Add(userId);
             watched.Add((userId, name, online));
         }
 
@@ -589,7 +619,7 @@ public class FeslHandler
         // The friends list only turns green after an initial async status event for each online friend
         foreach (var (_, _, online) in watched)
         {
-            if (online is null || online.PartitionId != _session.PartitionId) continue;
+            if (online is null || online.PartitionId != session.PartitionId) continue;
             await _conn.SendPacket(CreatePresenceEvent(online, online.PresenceShow, initial: true));
         }
     }
@@ -802,7 +832,7 @@ public class FeslHandler
 
     private bool HasGodfather2PreOrder()
     {
-        if (_session is null || !_session.PartitionId.EndsWith("/GODFATHER2", StringComparison.Ordinal)) return false;
+        if (_session is null || !Utils.IsGodfather2Partition(_session.PartitionId)) return false;
 
         var stats = _db.GetStatsByUser(_session.User, _session.PartitionId, ["entitlement_preorder"]);
         return stats.TryGetValue("entitlement_preorder", out var value)
@@ -827,7 +857,7 @@ public class FeslHandler
     // Key redemption. The client treats a reply without an error as a valid key, error 180 as "already redeemed", and any other error as an invalid key.
     private async Task HandleNuEntitleUser(Packet request)
     {
-        if (_session is null || !_session.PartitionId.EndsWith("/GODFATHER2", StringComparison.Ordinal))
+        if (_session is null || !Utils.IsGodfather2Partition(_session.PartitionId))
         {
             await SendError(request, 101);
             return;
@@ -840,7 +870,7 @@ public class FeslHandler
             return;
         }
 
-        var key = request["key"]?.Trim();
+        var key = request["key"].Trim();
         var expected = _settings.Value.Godfather2PreOrderKey;
         if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(expected) || !string.Equals(key, expected, StringComparison.OrdinalIgnoreCase))
         {

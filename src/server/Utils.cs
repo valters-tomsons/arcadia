@@ -113,6 +113,8 @@ public static class Utils
         response.Add("entitlements.[]", $"{entitlements.Length}");
     }
 
+    public static bool IsGodfather2Partition(string partitionId) => partitionId.EndsWith("/GODFATHER2", StringComparison.Ordinal);
+
     public static string? GetOnlinePlatformName(string signature) => signature switch
     {
         "RPCN" => "RPCN",
