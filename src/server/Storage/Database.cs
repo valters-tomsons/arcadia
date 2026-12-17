@@ -222,7 +222,7 @@ public sealed class Database
 
     /// <summary>
     /// Applies rank UpdateStats updates. Type (ut) is 0 set, 1 high, 2 low, 3 increment, 4 decrement. Games send values
-    /// as offsets from their own defaults, so a missing value counts as 0.
+    /// as offsets from their own defaults, so a missing value counts as 0 (TF2's rating TR as 1500).
     /// </summary>
     public void UpdateStatsByUser(PlasmaUser user, string partitionId, IEnumerable<(string Key, int Type, double Value)> stats)
     {
@@ -243,7 +243,8 @@ public sealed class Database
                 Subdomain = subdomain,
                 x.Key,
                 x.Type,
-                x.Value
+                x.Value,
+                Default = subdomain == "hl2-2008" && x.Key == "TR" ? 1500 : 0
             });
 
             using var conn = _serviceProvider.GetRequiredService<IDbConnection>();
@@ -253,7 +254,7 @@ public sealed class Database
             INSERT OR REPLACE INTO stats (Username, Platform, Subdomain, Key, Value)
             SELECT @Username, @Platform, @Subdomain, @Key,
                 CASE @Type WHEN 1 THEN MAX(Current, @Value) WHEN 2 THEN MIN(Current, @Value) WHEN 3 THEN Current + @Value WHEN 4 THEN Current - @Value ELSE @Value END
-            FROM (SELECT COALESCE((SELECT CAST(Value AS REAL) FROM stats WHERE Username = @Username AND Platform = @Platform AND Subdomain = @Subdomain AND Key = @Key), 0) AS Current)
+            FROM (SELECT COALESCE((SELECT CAST(Value AS REAL) FROM stats WHERE Username = @Username AND Platform = @Platform AND Subdomain = @Subdomain AND Key = @Key), @Default) AS Current)
             """,
             updates);
         }
@@ -278,6 +279,29 @@ public sealed class Database
         {
             _logger.LogError(e, "Failed to sum stats: {Message}", e.Message);
             return 0;
+        }
+    }
+
+    public int GetStatRank(PlasmaUser user, string partitionId, string key)
+    {
+        var subdomain = partitionId.Split('/').LastOrDefault();
+        if (!_initialized || string.IsNullOrWhiteSpace(subdomain)) return -1;
+
+        try
+        {
+            using var conn = _serviceProvider.GetRequiredService<IDbConnection>();
+            return conn.ExecuteScalar<int?>(
+            """
+            SELECT 1 + (SELECT COUNT(*) FROM stats o WHERE o.Subdomain = s.Subdomain AND o.Key = s.Key AND CAST(o.Value AS REAL) > CAST(s.Value AS REAL))
+            FROM stats s
+            WHERE s.Username = @Username AND s.Platform = @Platform AND s.Subdomain = @Subdomain AND s.Key = @Key
+            """,
+            new { user.Username, user.Platform, Subdomain = subdomain, Key = key }) ?? -1;
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Failed to rank stats: {Message}", e.Message);
+            return -1;
         }
     }
 

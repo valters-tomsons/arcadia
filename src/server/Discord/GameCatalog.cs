@@ -173,6 +173,16 @@ public static class GameCatalog
             ]
         },
 
+        [GameId.HL2] = new()
+        {
+            Title = "Team Fortress 2",
+            Fields =
+            [
+                new("Name", static s => Format.Sanitize(s.NAME)),
+                new("Map",  static s => Text(s, "B-U-MapName")),
+            ]
+        },
+
         [GameId.CNCRA3] = new()
         {
             Title = "Command & Conquest: Red Alert 3",
