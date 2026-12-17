@@ -413,20 +413,23 @@ public class FeslHandler
         _ = int.TryParse(request["rankOrder"], out var rankOrder);
         _ = int.TryParse(request["keys.[]"], out var keyCount);
         if (keyCount is < 0 or > 200) keyCount = 0;
-        if (maxRank - minRank > 200) maxRank = minRank + 200;
+
+        // Raw client values: clamp before computing the range so extreme values can't overflow past the cap
+        minRank = Math.Max(minRank, 1);
+        maxRank = (int)Math.Min(maxRank, minRank + 199L);
 
         var extraKeys = new string[keyCount];
         for (var i = 0; i < keyCount; i++) extraKeys[i] = request[$"keys.{i}"];
 
         IReadOnlyList<Database.TopStatRow> rows = _session is null || string.IsNullOrEmpty(request["key"])
             ? Array.Empty<Database.TopStatRow>()
-            : _db.GetTopStats(_session.PartitionId, request["key"], Math.Max(minRank, 1), maxRank, descending: rankOrder == 0, extraKeys);
+            : _db.GetTopStats(_session.PartitionId, request["key"], minRank, maxRank, descending: rankOrder == 0, extraKeys);
 
         responseData.Add("stats.[]", $"{rows.Count}");
         for (var i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
-            responseData.Add($"stats.{i}.rank", $"{Math.Max(minRank, 1) + i}");
+            responseData.Add($"stats.{i}.rank", $"{minRank + i}");
             responseData.Add($"stats.{i}.owner", $"{row.UserId}");
             responseData.Add($"stats.{i}.name", row.Username);
             responseData.Add($"stats.{i}.value", row.Value);
@@ -436,9 +439,10 @@ public class FeslHandler
             responseData.Add($"stats.{i}.addStats.[]", $"{keyCount}");
             for (var j = 0; j < keyCount; j++)
             {
+                var value = row.Extra.GetValueOrDefault(extraKeys[j]) ?? MissingStatValue;
                 responseData.Add($"stats.{i}.addStats.{j}.key", extraKeys[j]);
-                responseData.Add($"stats.{i}.addStats.{j}.value", row.Extra.GetValueOrDefault(extraKeys[j]) ?? MissingStatValue);
-                responseData.Add($"stats.{i}.addStats.{j}.text", row.Extra.GetValueOrDefault(extraKeys[j]) ?? MissingStatValue);
+                responseData.Add($"stats.{i}.addStats.{j}.value", value);
+                responseData.Add($"stats.{i}.addStats.{j}.text", value);
             }
         }
 
