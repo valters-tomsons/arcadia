@@ -289,17 +289,16 @@ public sealed class Database
             """,
             new { Subdomain = subdomain, Key = key, Limit = maxRank - minRank + 1, Offset = minRank - 1 }).ToList();
 
+            var extras = conn.Query(
+                "SELECT Username, Platform, Key, Value FROM stats WHERE Subdomain = @Subdomain AND Key IN @Keys AND Username IN @Usernames",
+                new { Subdomain = subdomain, Keys = extraKeys, Usernames = rows.Select(x => (string)x.Username).ToArray() })
+                .ToLookup(x => ((string)x.Username, (string)x.Platform));
+
             var result = new List<TopStatRow>();
             foreach (var row in rows)
             {
                 var extra = new Dictionary<string, string>();
-                if (extraKeys.Length > 0)
-                {
-                    var extras = conn.Query(
-                        "SELECT Key, Value FROM stats WHERE Username = @Username AND Platform = @Platform AND Subdomain = @Subdomain AND Key IN @Keys",
-                        new { Username = (string)row.Username, Platform = (string)row.Platform, Subdomain = subdomain, Keys = extraKeys });
-                    foreach (var e in extras) extra[(string)e.Key] = (string)e.Value;
-                }
+                foreach (var e in extras[((string)row.Username, (string)row.Platform)]) extra[(string)e.Key] = (string)e.Value;
 
                 result.Add(new TopStatRow((ulong)(long)row.UserId, (string)row.Username, (string)row.Value, extra));
             }
