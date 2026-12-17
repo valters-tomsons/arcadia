@@ -14,6 +14,7 @@ public class PlasmaSession
 
     public long PID { get; set; }
     public long EGAM_TID { get; set; }
+    public string? EGAM_TICKET { get; set; }
 
     public string PresenceShow { get; set; } = "chat";
     public string PresenceText { get; set; } = string.Empty;

@@ -29,7 +29,13 @@ public enum TheaterGamePort : int
     BadCompanyPS3 = 18805,
     RomePS3 = 18126,
     BeachPS3 = 18236,
-    RomePC = 18395
+    RomePC = 18395,
+    TeamFortress2 = 18455
+}
+
+public enum MessengerGamePort : int
+{
+    TeamFortress2 = 13505
 }
 
 public enum FeslServerPort : int
@@ -47,4 +53,5 @@ public static class PortExtensions
 {
     public static bool IsFeslPort(int port) => Enum.IsDefined(typeof(FeslGamePort), port) || Enum.IsDefined(typeof(FeslServerPort), port);
     public static bool IsTheater(int port) => Enum.IsDefined(typeof(TheaterGamePort), port) || Enum.IsDefined(typeof(TheaterServerPort), port);
+    public static bool IsMessenger(int port) => Enum.IsDefined(typeof(MessengerGamePort), port);
 }

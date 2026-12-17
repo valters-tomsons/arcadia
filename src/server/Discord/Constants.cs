@@ -21,5 +21,6 @@ public static class Constants
         new(GameId.MOHAIR,   "Medal of Honor",     "🎖️"),
         new(GameId.LOTR,     "Lord of the Rings",  "💍"),
         new(GameId.GODFATHER2, "The Godfather II",   "🌹"),
+        new(GameId.HL2,      "Team Fortress 2",    "🔧"),
     ];
 }

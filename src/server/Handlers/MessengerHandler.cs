@@ -75,6 +75,17 @@ public class MessengerHandler
             ["USER"] = $"{request["USER"]}@messaging.ea.com/eagames{partitionId}"
         };
 
+        if (plasma.Game == GameId.HL2)
+        {
+            response = new()
+            {
+                ["TIID"] = "0",
+                ["TITL"] = "Half-Life 2",
+                ["ID"] = request["ID"],
+                ["USER"] = $"{plasma.User.Username}@messaging.ea.com{partitionId}"
+            };
+        }
+
         var packet = new Packet(request.Type, TheaterTransmissionType.OkResponse, 0, response);
         await _conn.SendPacket(packet);
     }

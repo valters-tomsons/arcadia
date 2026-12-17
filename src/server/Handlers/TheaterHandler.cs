@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using Arcadia.EA;
 using Arcadia.EA.Constants;
 using Arcadia.Storage;
@@ -21,6 +22,8 @@ public class TheaterHandler
     private const int LobbyId = 257;
 
     private const int MaxBracketSize = 256;
+
+    public const int HostTimeoutSeconds = 15;
 
     private readonly FrozenDictionary<string, Func<Packet, Task>> _handlers;
 
@@ -57,6 +60,7 @@ public class TheaterHandler
             ["PING"] = HandlePING,
             ["PCNT"] = HandlePCNT,
             ["UPLA"] = HandleUPLA,
+            ["RESV"] = HandleRESV,
         }.ToFrozenDictionary();
     }
 
@@ -102,7 +106,7 @@ public class TheaterHandler
         {
             ["TIME"] = $"{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}",
             ["TID"] = $"{tid}",
-            ["activityTimeoutSecs"] = "0",
+            ["activityTimeoutSecs"] = request["PROD"] == "hl2-ps3" ? "240" : "0",
             ["PROT"] = request.DataDict["PROT"]
         };
 
@@ -190,6 +194,7 @@ public class TheaterHandler
         }
 
         _session.EGAM_TID = long.Parse(request["TID"]);
+        if (game.Game == GameId.HL2) _session.EGAM_TICKET = $"{RandomNumberGenerator.GetInt32(int.MinValue, int.MaxValue)}";
         game.EnqueuePlayer(_session);
 
         if (!int.TryParse(request.DataDict.GetValueOrDefault("R-INT-PORT"), out var clientInternalPort))
@@ -219,7 +224,7 @@ public class TheaterHandler
                 return false;
             }
 
-            if (retries == 15)
+            if (retries == HostTimeoutSeconds)
             {
                 _logger.LogWarning("Timeout reached");
                 return false;
@@ -242,7 +247,7 @@ public class TheaterHandler
             ["PORT"] = $"{request["PORT"]}",
             ["NAME"] = player.User.Username,
             ["PTYPE"] = $"{request["PTYPE"]}",
-            ["TICKET"] = $"{server.Data["TICKET"]}",
+            ["TICKET"] = player.EGAM_TICKET ?? $"{server.Data["TICKET"]}",
             ["PID"] = $"{player.PID}",
             ["UID"] = $"{player.User.UserId}",
             ["LID"] = $"{server.LID}",
@@ -320,7 +325,7 @@ public class TheaterHandler
         await SendGDET(request, game);
 
         // The client's lookup only completes (and a join can only start) after one PDAT per player reported in AP
-        if (game.Game == GameId.GODFATHER2)
+        if (game.Game is GameId.GODFATHER2 or GameId.HL2)
         {
             await SendPlayerData(request, game);
         }
@@ -330,6 +335,20 @@ public class TheaterHandler
     {
         foreach (var player in game.ConnectedPlayers.Values)
         {
+            if (game.Game == GameId.HL2)
+            {
+                await _conn.SendPacket(new("PDAT", TheaterTransmissionType.OkResponse, 0)
+                {
+                    ["NAME"] = player.User.Username,
+                    ["TID"] = request["TID"],
+                    ["PID"] = $"{player.PID}",
+                    ["UID"] = $"{player.User.UserId}",
+                    ["LID"] = $"{game.LID}",
+                    ["GID"] = $"{game.GID}",
+                });
+                continue;
+            }
+
             await _conn.SendPacket(new("PDAT", TheaterTransmissionType.OkResponse, 0)
             {
                 ["TID"] = request["TID"],
@@ -379,7 +398,7 @@ public class TheaterHandler
             _logger.LogWarning("Host refused join from player '{Name}'", player.User.Username);
 
             // player is likely banned by the host, fail the EGAM
-            if (server.Game == GameId.BEACH)
+            if (server.Game is GameId.BEACH or GameId.HL2)
             {
                 await player.TheaterConnection.SendPacket(TheaterError("EGAM", $"{player.EGAM_TID}", "jden"));
                 return;
@@ -400,12 +419,13 @@ public class TheaterHandler
         await player.TheaterConnection.SendPacket(new("EGAM", TheaterTransmissionType.OkResponse, 0, egamResp));
 
         server.ConnectedPlayers.TryAdd(player.User.UserId, player);
+        server.JoinedPlayers[player.User.UserId] = DateTimeOffset.Now;
 
         var serverData = server.Data;
         var egegResp = new Dictionary<string, string>
         {
             ["PL"] = server.Platform,
-            ["TICKET"] = $"{serverData["TICKET"]}",
+            ["TICKET"] = player.EGAM_TICKET ?? $"{serverData["TICKET"]}",
             ["PID"] = $"{serverResponse["PID"]}",
             ["P"] = $"{serverData["PORT"]}",
             ["HUID"] = $"{server.UID}",
@@ -523,6 +543,12 @@ public class TheaterHandler
             ["NF"] = "0",
         };
 
+        if (game.ReservedPlayers is var reserved and > 0)
+        {
+            response["J"] = "O";
+            response["JP"] = $"{reserved}";
+        }
+
         switch (game.Game)
         {
             case GameId.MERCS2:
@@ -596,10 +622,26 @@ public class TheaterHandler
                     if (key.StartsWith("B-U-") && value is not null) response[key] = value;
                 }
                 break;
+            case GameId.HL2:
+                foreach (var (key, value) in game.Data)
+                {
+                    if (key.StartsWith("B-U-") && value is not null) response[key] = value;
+                }
+
+                response.TryAdd("B-U-IsRanked", "Unranked");
+                response.TryAdd("B-U-MapName", "<none>");
+                response["PL"] = game.Platform.ToUpperInvariant();
+                response["V"] = response["B-version"];
+                break;
         }
 
         var packet = new Packet("GDAT", TheaterTransmissionType.OkResponse, 0, response);
         await _conn.SendPacket(packet);
+    }
+
+    public static string EncodeEkey(byte[] key)
+    {
+        return Convert.ToBase64String(key[0] < 0x80 ? key : [0, .. key]).Replace("=", "%3d");
     }
 
     // CreateGame
@@ -638,8 +680,8 @@ public class TheaterHandler
             GID = _sharedCounters.GetNextGameId(),
             Platform = _platform,
             LID = LobbyId,
-            UGID = "NOGUID",
-            EKEY = "NOENCYRPTIONKEY",
+            UGID = _session.Game == GameId.HL2 ? $"{Guid.NewGuid()}" : "NOGUID",
+            EKEY = _session.Game == GameId.HL2 ? EncodeEkey(RandomNumberGenerator.GetBytes(16)) : "NOENCYRPTIONKEY",
             SECRET = "NOSECRET",
             NAME = request["NAME"],
             Data = new()
@@ -797,9 +839,55 @@ public class TheaterHandler
             {
                 game.CanJoin = true;
             }
+
+            game.UpdateReset(request["RT"]);
         }
 
         return Task.CompletedTask;
+    }
+
+    private async Task HandleRESV(Packet request)
+    {
+        if (_session!.Game != GameId.HL2)
+        {
+            _logger.LogWarning("Unknown packet type: {type}", request.Type);
+            return;
+        }
+
+        var gid = long.Parse(request["GID"]);
+        var game = _sharedCache.GetGameByGid(_session.PartitionId, gid) ?? throw new NotImplementedException();
+
+        if (game.UID == _session.User.UserId)
+        {
+            var uids = request["UIDS"].Split(';', StringSplitOptions.RemoveEmptyEntries).Select(ulong.Parse);
+            switch (request["ACTION"])
+            {
+                case "HLD":
+                    var expiry = DateTimeOffset.Now.AddSeconds(int.Parse(request["TIMO"]));
+                    foreach (var uid in uids)
+                    {
+                        game.Reservations[uid] = expiry;
+                        game.HoldReset(uid, expiry);
+                    }
+                    break;
+                case "REL":
+                    foreach (var uid in uids)
+                    {
+                        game.Reservations.TryRemove(uid, out _);
+                        game.ReleaseReset(uid);
+                    }
+                    break;
+                case "RAL":
+                    game.Reservations.Clear();
+                    game.ReleaseReset(null);
+                    break;
+            }
+        }
+
+        await _conn.SendPacket(new("RESV", TheaterTransmissionType.OkResponse, 0)
+        {
+            ["TID"] = request["TID"]
+        });
     }
 
     private async Task HandleRGAM(Packet request)

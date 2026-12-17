@@ -66,7 +66,7 @@ public class PlasmaHostedService : IHostedService
             _logger.LogWarning("Plasma connections will not use SSL. Regular clients will not connect.");
         }
 
-        foreach (var port in _arcadiaSettings.ListenPorts.Distinct())
+        foreach (var port in _arcadiaSettings.ListenPorts.Except([_arcadiaSettings.MessengerPort]))
         {
             _logger.LogInformation("Initializing listener on {address}:{port}", _arcadiaSettings.ListenAddress, port);
 
@@ -124,7 +124,7 @@ public class PlasmaHostedService : IHostedService
             var clientHandler = scope.ServiceProvider.GetRequiredService<TheaterHandler>();
             await clientHandler.HandleClientConnection(networkStream, remoteEndpoint, localEndpoint, cts.Token);
         }
-        else if (_arcadiaSettings.MessengerPort == connectionPort)
+        else if (_arcadiaSettings.MessengerPort == connectionPort || PortExtensions.IsMessenger(connectionPort))
         {
             var clientHandler = scope.ServiceProvider.GetRequiredService<MessengerHandler>();
             await clientHandler.HandleClientConnection(networkStream, remoteEndpoint, localEndpoint, cts.Token);

@@ -26,9 +26,26 @@ public class GameServerListing
     public HashSet<ulong> FailedPlayers { get; init; } = [];
 
     public ConcurrentDictionary<ulong, PlasmaSession> ConnectedPlayers { get; init; } = [];
+    public ConcurrentDictionary<ulong, DateTimeOffset> JoinedPlayers { get; init; } = [];
+
+    public ConcurrentDictionary<ulong, DateTimeOffset> Reservations { get; init; } = [];
+    public int ReservedPlayers
+    {
+        get
+        {
+            foreach (var reservation in Reservations.Where(x => x.Value <= DateTimeOffset.Now))
+            {
+                Reservations.TryRemove(reservation);
+            }
+
+            return Reservations.Count(x => x.Value > DateTimeOffset.Now && !ConnectedPlayers.ContainsKey(x.Key));
+        }
+    }
 
     private ConcurrentDictionary<long, PlasmaSession> _joinQueue { get; init; } = [];
     private long _pid = 0;
+
+    private ServerReset? _reset;
 
     public void EnqueuePlayer(PlasmaSession playerSession)
     {
@@ -43,4 +60,37 @@ public class GameServerListing
         if (!_joinQueue.TryRemove(pid, out var player)) return null;
         return player;
     }
+
+    public bool TryStartReset(ServerReset reset)
+    {
+        return Interlocked.CompareExchange(ref _reset, reset, null) is null;
+    }
+
+    public void HoldReset(ulong uid, DateTimeOffset expiry)
+    {
+        if (_reset is { } reset && uid == reset.Uid) reset.Held.TrySetResult(expiry);
+    }
+
+    public void UpdateReset(string ticket)
+    {
+        if (_reset is { } reset && reset.Held.Task.IsCompleted && ticket == reset.Ticket) reset.Completed.TrySetResult();
+    }
+
+    public void ReleaseReset(ulong? uid)
+    {
+        if (_reset is { } reset && (uid is null || uid == reset.Uid)) reset.Completed.TrySetCanceled();
+    }
+
+    public void EndReset(ServerReset reset)
+    {
+        Interlocked.CompareExchange(ref _reset, null, reset);
+    }
+}
+
+public sealed class ServerReset(string ticket, ulong uid)
+{
+    public string Ticket { get; } = ticket;
+    public ulong Uid { get; } = uid;
+    public TaskCompletionSource<DateTimeOffset> Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

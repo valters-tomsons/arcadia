@@ -24,6 +24,7 @@ public class DnsHostedService : IHostedService
         _server = new DnsServer(_masterFile, "1.1.1.1", port: options.DnsPort);
 
         _masterFile.AddIPAddressResourceRecord("theater.ps3.arcadia", hostAddr);
+        _masterFile.AddIPAddressResourceRecord("hl2-ps3.theater.ea.com", hostAddr);
 
         _masterFile.AddIPAddressResourceRecord("messaging.ea.com", hostAddr);
         _masterFile.AddIPAddressResourceRecord("easo.ea.com", hostAddr);
