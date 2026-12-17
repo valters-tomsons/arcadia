@@ -20,7 +20,6 @@ Lord of the Rings Conquest | Online        | Requires PC or mod on PS3 to host p
 Battlefield Bad Company 2  | COOP Only     | **Requires Onslaught DLC**. No servers for regular multiplayer.
 Battlefield 1943           | Online        | Requires [Beachmod](https://beachmod.net/) to host servers.
 Battlefield Bad Company    | Online        | Requires [Beachmod](https://beachmod.net/) to host servers.
-The Godfather II           | Online        | Tested on RPCS3 only. Enter pre-order key `CREW` to unlock the Tommy Cipolla.
 
 ## RPCS3 Configuration
 

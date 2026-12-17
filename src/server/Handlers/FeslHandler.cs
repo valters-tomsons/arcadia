@@ -782,7 +782,7 @@ public class FeslHandler
         var packet = new Packet(request.Type, FeslTransmissionType.SinglePacketResponse, request.Id, loginResponseData);
         await _conn.SendPacket(packet);
     }
-
+    
     private async Task HandleNuLoginPersona(Packet request)
     {
         var loginResponseData = new Dictionary<string, string>

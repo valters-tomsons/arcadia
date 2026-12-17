@@ -459,7 +459,7 @@ public class TheaterHandler
             ["FAVORITE-PLAYERS"] = $"{0}",
             ["NUM-GAMES"] = $"{_sharedCache.GetPartitionServers(_session.PartitionId).Length}"
         };
-
+        
         await _conn.SendPacket(new Packet("LDAT", TheaterTransmissionType.OkResponse, 0, lobbyData));
     }
 
