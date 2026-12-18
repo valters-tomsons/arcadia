@@ -247,8 +247,7 @@ public sealed class StatusService(ILogger<StatusService> logger, ConnectionManag
         {
             if (!server.CanJoin || server.Data.GetValueOrDefault("TYPE") == "P") continue;
 
-            var partition = server.PartitionId.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
-            if (!Enum.TryParse<GameId>(partition, ignoreCase: true, out var gameId) || !GameCatalog.Games.TryGetValue(gameId, out var game))
+            if (server.Game is not { } gameId || !GameCatalog.Games.TryGetValue(gameId, out var game))
             {
                 _logger.LogError("No status builder for '{PartitionId}'", server.PartitionId);
                 continue;

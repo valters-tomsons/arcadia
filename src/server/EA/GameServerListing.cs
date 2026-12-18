@@ -8,6 +8,7 @@ public class GameServerListing
     public ConcurrentDictionary<string, string> Data { get; init; } = new();
 
     public required string PartitionId { get; init; }
+    public GameId? Game => Utils.GetGameId(PartitionId);
     public required string Platform { get; init; }
 
     public ulong UID { get; init; }

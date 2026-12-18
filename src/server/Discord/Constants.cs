@@ -1,3 +1,4 @@
+using Arcadia.EA;
 using Discord;
 
 namespace Arcadia.Discord;
@@ -8,9 +9,6 @@ public static class Constants
     {
         RetryMode = RetryMode.AlwaysRetry
     };
-
-    // Names must match the last segment of a server's PartitionId
-    public enum GameId { BEACH, BFBC2, AO3, MERCS2, LOTR, MOHAIR, CNCRA3, BFBC, GODFATHER2 }
 
     public sealed record NotificationRole(GameId Id, string DisplayName, string? Emote);
 

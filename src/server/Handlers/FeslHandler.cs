@@ -129,7 +129,7 @@ public class FeslHandler
         {
             await _sharedCache.RemovePlasmaSession(_session);
 
-            if (Utils.IsGodfather2Partition(_session.PartitionId))
+            if (_session.Game == GameId.GODFATHER2)
             {
                 await BroadcastPresence(_session, "disc");
             }
@@ -257,7 +257,7 @@ public class FeslHandler
                 pnowResult.Add($"props.{{games}}.{i}.lid", $"{servers[i].LID}");
             }
         }
-        else if (_session?.PartitionId.EndsWith("MOHAIR") == true)
+        else if (_session?.Game == GameId.MOHAIR)
         {
             pnowResult.Add("props.{}", "1");
             pnowResult.Add("props.{resultType}", PlayNowResultType.NOMATCH);
@@ -344,7 +344,7 @@ public class FeslHandler
             keyResults = owner is null ? new Dictionary<string, string>() : _db.GetStatsByUser(owner, _session.PartitionId, keys);
 
             // BF1943 score is derived (template formula), the game only uploads its parts
-            if (owner is not null && _session.PartitionId.EndsWith("/BEACH") && keys.Contains("score"))
+            if (owner is not null && _session.Game == GameId.BEACH && keys.Contains("score"))
             {
                 var parts = _db.GetStatsByUser(owner, _session.PartitionId, ["sc_general", "sc_team", "sc_bonus", "sc_squad", "sc_objective"]);
                 if (parts.Count > 0)
@@ -539,8 +539,8 @@ public class FeslHandler
 
     private async Task HandleSetPresenceStatus(Packet request)
     {
-        // Only Godfather 2 tracks presence; other games get the plain acknowledgement
-        if (_session is null || !Utils.IsGodfather2Partition(_session.PartitionId))
+        // TODO: Track presence for all games?
+        if (_session is null || _session.Game != GameId.GODFATHER2)
         {
             await AcknowledgeRequest(request);
             return;
@@ -558,8 +558,7 @@ public class FeslHandler
     private async Task HandlePresenceSubscribe(Packet request)
     {
         if (_session is null) throw new NotImplementedException();
-
-        if (Utils.IsGodfather2Partition(_session.PartitionId))
+        if (_session.Game == GameId.GODFATHER2)
         {
             await HandleGodfather2PresenceSubscribe(request, _session);
             return;
@@ -832,7 +831,7 @@ public class FeslHandler
 
     private bool HasGodfather2PreOrder()
     {
-        if (_session is null || !Utils.IsGodfather2Partition(_session.PartitionId)) return false;
+        if (_session is null || _session.Game != GameId.GODFATHER2) return false;
 
         var stats = _db.GetStatsByUser(_session.User, _session.PartitionId, ["entitlement_preorder"]);
         return stats.TryGetValue("entitlement_preorder", out var value)
@@ -857,7 +856,7 @@ public class FeslHandler
     // Key redemption. The client treats a reply without an error as a valid key, error 180 as "already redeemed", and any other error as an invalid key.
     private async Task HandleNuEntitleUser(Packet request)
     {
-        if (_session is null || !Utils.IsGodfather2Partition(_session.PartitionId))
+        if (_session is null || _session.Game != GameId.GODFATHER2)
         {
             await SendError(request, 101);
             return;

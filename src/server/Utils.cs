@@ -1,4 +1,5 @@
 using System.Text;
+using Arcadia.EA;
 
 namespace Arcadia;
 
@@ -113,7 +114,11 @@ public static class Utils
         response.Add("entitlements.[]", $"{entitlements.Length}");
     }
 
-    public static bool IsGodfather2Partition(string partitionId) => partitionId.EndsWith("/GODFATHER2", StringComparison.Ordinal);
+    public static GameId? GetGameId(string partitionId)
+    {
+        // TODO: don't use built-in enum parser
+        return Enum.TryParse<GameId>(partitionId.AsSpan(partitionId.LastIndexOf('/') + 1), out var game) ? game : null;
+    }
 
     public static string? GetOnlinePlatformName(string signature) => signature switch
     {

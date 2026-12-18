@@ -10,6 +10,7 @@ public class PlasmaSession
     public required string LKEY { get; init; }
     public required string ClientString { get; init; }
     public required string PartitionId { get; init; }
+    public GameId? Game => Utils.GetGameId(PartitionId);
 
     public long PID { get; set; }
     public long EGAM_TID { get; set; }

@@ -283,13 +283,14 @@ public class TheaterHandler
     private async Task HandleGDAT(Packet request)
     {
         var hasUserName = !string.IsNullOrEmpty(request["USER"]);
-        var hasUserId = ulong.TryParse(request["UID"], out var friendUid) && friendUid != 0 && Utils.IsGodfather2Partition(_session!.PartitionId);
+        var hasUserId = ulong.TryParse(request["UID"], out var friendUid) && friendUid != 0 && _session!.Game == GameId.GODFATHER2;
         if (hasUserName || hasUserId)
         {
             // Game a friend is in (BF1943 squad invite fallback, Godfather 2 "join friend"); the lookup only completes after GDAT, GDET and one PDAT per player
             var friendGame = hasUserName
                 ? _sharedCache.FindGameWithPlayer(_session!.PartitionId, request["USER"], request["TYPE"])
                 : _sharedCache.FindGameWithPlayerByUid(_session!.PartitionId, friendUid);
+
             if (friendGame is null || friendGame.TheaterConnection is null || !friendGame.CanJoin)
             {
                 await _conn.SendPacket(TheaterError(request.Type, request["TID"], "ngam"));
@@ -321,8 +322,9 @@ public class TheaterHandler
 
         await SendGameData(request, game);
         await SendGDET(request, game);
+
         // The client's lookup only completes (and a join can only start) after one PDAT per player reported in AP
-        if (Utils.IsGodfather2Partition(game.PartitionId))
+        if (game.Game == GameId.GODFATHER2)
         {
             await SendPlayerData(request, game);
         }
@@ -381,7 +383,7 @@ public class TheaterHandler
             _logger.LogWarning("Host refused join from player '{Name}'", player.User.Username);
 
             // player is likely banned by the host, fail the EGAM
-            if (server.PartitionId.EndsWith("/BEACH"))
+            if (server.Game == GameId.BEACH)
             {
                 await player.TheaterConnection.SendPacket(TheaterError("EGAM", $"{player.EGAM_TID}", "jden"));
                 return;
@@ -473,7 +475,7 @@ public class TheaterHandler
                 .OrderByDescending(x => x.ConnectedPlayers.Count)
                 .ToList();
 
-        if (_session.PartitionId.EndsWith("LOTR"))
+        if (_session.Game == GameId.LOTR)
         {
             games = [.. games.Where(x => x.Data["B-U-FriendsOnly"] == request["FILTER-ATTR-U-FriendsOnly"])];
         }
@@ -525,17 +527,16 @@ public class TheaterHandler
             ["NF"] = "0",
         };
 
-        var subdomain = game.PartitionId.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Last();
-        switch (subdomain)
+        switch (game.Game)
         {
-            case "MERCS2":
+            case GameId.MERCS2:
                 response.Add("B-U-Oil", game.Data["B-U-Oil"] ?? "0");
                 response.Add("B-U-Money", game.Data["B-U-Money"] ?? "0");
                 response.Add("B-U-Duration", game.Data["B-U-Duration"] ?? "0");
                 response.Add("B-U-Character", game.Data["B-U-Character"] ?? "0");
                 response.Add("B-U-Mission", game.Data["B-U-Mission"] ?? string.Empty);
                 break;
-            case "GODFATHER2":
+            case GameId.GODFATHER2:
                 // Attributes the client always reads (RankedMatch: UIOnlineMenu::AddGame and PlayNow's IsRanked); the host's values override them below
                 foreach (var key in Godfather2GameKeys) response.Add(key, "0");
 
@@ -545,12 +546,12 @@ public class TheaterHandler
                     if (key.StartsWith("B-U-") && value is not null) response[key] = value;
                 }
                 break;
-            case "LOTR":
+            case GameId.LOTR:
                 response.Add("B-U-LevelKey", game.Data["B-U-LevelKey"]);
                 response.Add("B-U-LevelName", game.Data["B-U-LevelName"]);
                 response.Add("B-U-Mode", game.Data["B-U-Mode"]);
                 break;
-            case "AO3":
+            case GameId.AO3:
                 if (game.Data["B-U-Mode"] == "CAMPAIGN")
                 {
                     response.Add("B-U-Difficulty", game.Data["B-U-Difficulty"]);
@@ -581,7 +582,7 @@ public class TheaterHandler
                 response.Add("B-U-RBState", game.Data["B-U-RBState"]);
                 response.Add("B-U-ping_site", game.Data["B-U-ping_site"]);
                 break;
-            case "BEACH":
+            case GameId.BEACH:
                 foreach (var (key, value) in game.Data)
                 {
                     if (key.StartsWith("B-U-") && value is not null) response[key] = value;
@@ -599,7 +600,7 @@ public class TheaterHandler
         if (_session is null) throw new NotImplementedException();
         if (_platform is null) throw new Exception("Cannot create game with null platform!");
 
-        if (_session!.PartitionId.EndsWith("MERCS2") || _session.PartitionId.EndsWith("GODFATHER2"))
+        if (_session.Game is GameId.MERCS2 or GameId.GODFATHER2)
         {
             request["NAME"] = _session.User.Username;
         }
@@ -610,7 +611,7 @@ public class TheaterHandler
         }
 
         // BF1943 "create private match" playgroups rely on host migration, which isn't supported; squads have 4 players
-        if (_session.PartitionId.EndsWith("/BEACH") && request["TYPE"] == "P" && int.TryParse(request["MAX-PLAYERS"], out var maxPlayers) && maxPlayers > 4)
+        if (_session.Game == GameId.BEACH && request["TYPE"] == "P" && int.TryParse(request["MAX-PLAYERS"], out var maxPlayers) && maxPlayers > 4)
         {
             await _conn.SendPacket(TheaterError(request.Type, request["TID"], "ngam"));
             return;
@@ -667,7 +668,7 @@ public class TheaterHandler
 
         // Godfather 2 creates its lobby with the join mode already set (JOIN=O is open) and only sends UGAM when the mode
         // changes later, so waiting for a UGAM would leave an open lobby unlisted and unjoinable.
-        if (Utils.IsGodfather2Partition(game.PartitionId) && request["JOIN"] == "O")
+        if (game.Game == GameId.GODFATHER2 && request["JOIN"] == "O")
         {
             game.CanJoin = true;
         }
