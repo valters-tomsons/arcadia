@@ -77,7 +77,6 @@ public class FeslHandler
             ["acct/NuLookupUserInfo"] = HandleLookupUserInfo,
             ["acct/NuGetEntitlements"] = HandleNuGetEntitlements,
             ["acct/NuGetEntitlementCount"] = HandleNuGetEntitlementCount,
-            ["acct/NuEntitleUser"] = HandleNuEntitleUser,
             ["acct/GetEntitlementByBundle"] = HandleGetEntitlementByBundle,
             ["subs/GetEntitlementByBundle"] = HandleGetEntitlementByBundle,
             ["acct/GetLockerURL"] = HandleGetLockerUrl,
@@ -97,6 +96,7 @@ public class FeslHandler
 
             // Don't warn for known safe stubs
             ["acct/NuGrantEntitlement"] = AcknowledgeRequest,
+            ["acct/NuEntitleUser"] = AcknowledgeRequest,
             ["xmsg/ModifySettings"] = AcknowledgeRequest,
             ["mtrx/ReportMetrics"] = AcknowledgeRequest,
             ["rank/ReportMetrics"] = AcknowledgeRequest,
@@ -829,59 +829,16 @@ public class FeslHandler
         await _conn.SendPacket(packet);
     }
 
-    private bool HasGodfather2PreOrder()
-    {
-        if (_session is null || _session.Game != GameId.GODFATHER2) return false;
-
-        var stats = _db.GetStatsByUser(_session.User, _session.PartitionId, ["entitlement_preorder"]);
-        return stats.TryGetValue("entitlement_preorder", out var value)
-            && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
-            && number > 0;
-    }
-
-    // Godfather 2's "keymaster" check (UIFrontend::CheckKeyCodeEntitled) reads `entitlementCount` from this reply;
-    // 0 or missing makes it prompt for a key code (NuEntitleUser), non-zero skips the prompt and unlocks the pre-order crew.
     private async Task HandleNuGetEntitlementCount(Packet request)
     {
         var response = new Dictionary<string, string>()
         {
             { "TXN", request.TXN },
-            { "entitlementCount", HasGodfather2PreOrder() ? "1" : "0" },
+            { "entitlementCount", "1" },
         };
 
         var packet = new Packet(request.Type, FeslTransmissionType.SinglePacketResponse, request.Id, response);
         await _conn.SendPacket(packet);
-    }
-
-    // Key redemption. The client treats a reply without an error as a valid key, error 180 as "already redeemed", and any other error as an invalid key.
-    private async Task HandleNuEntitleUser(Packet request)
-    {
-        if (_session is null || _session.Game != GameId.GODFATHER2)
-        {
-            await SendError(request, 101);
-            return;
-        }
-
-        if (HasGodfather2PreOrder())
-        {
-            // client (UIFrontend::OnlineKeyCheckDoneCallback) re-checks the count on this code
-            await SendError(request, 180);
-            return;
-        }
-
-        var key = request["key"].Trim();
-        var expected = _settings.Value.Godfather2PreOrderKey;
-        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(expected) || !string.Equals(key, expected, StringComparison.OrdinalIgnoreCase))
-        {
-            _logger.LogWarning("Invalid Godfather 2 key entered by {Username}", _session.User.Username);
-            await SendError(request, 101, "Invalid key");
-            return;
-        }
-
-        _db.UpdateStatsByUser(_session.User, _session.PartitionId, [("entitlement_preorder", 0, 1d)]);
-        _logger.LogInformation("{Username} redeemed the Godfather 2 pre-order key", _session.User.Username);
-
-        await AcknowledgeRequest(request);
     }
 
     private async Task HandleGetEntitlementByBundle(Packet request)

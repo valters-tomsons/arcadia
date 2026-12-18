@@ -20,9 +20,6 @@ public record ArcadiaSettings
         (int)FeslGamePort.Godfather2
     ];
 
-    // Godfather 2: redeeming this key unlocks the pre-order crew (product DR:106188700)
-    public string Godfather2PreOrderKey { get; init; } = "CREW";
-
     public int MessengerPort { get; init; } = 42069;
     public int NatPort { get; init; } = 42070;
 }
