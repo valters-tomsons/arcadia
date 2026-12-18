@@ -10,13 +10,16 @@ public record ArcadiaSettings
 
     public int[] ListenPorts { get; init; } = [
         (int)TheaterGamePort.RomePS3,
+        (int)TheaterGamePort.TeamFortress2,
+        (int)MessengerGamePort.TeamFortress2,
         (int)FeslGamePort.RomePS3,
         (int)FeslGamePort.BeachPS3,
         (int)FeslGamePort.Mercenaries2,
         (int)FeslGamePort.MoHAirborne,
         (int)FeslGamePort.LotrConquest,
         (int)FeslGamePort.CNCRA3,
-        (int)FeslGamePort.BadCompanyPS3
+        (int)FeslGamePort.BadCompanyPS3,
+        (int)FeslGamePort.TeamFortress2
     ];
 
     public int MessengerPort { get; init; } = 42069;

@@ -10,7 +10,7 @@ public static class Constants
     };
 
     // Names must match the last segment of a server's PartitionId
-    public enum GameId { BEACH, BFBC2, AO3, MERCS2, LOTR, MOHAIR, CNCRA3, BFBC }
+    public enum GameId { BEACH, BFBC2, AO3, MERCS2, LOTR, MOHAIR, CNCRA3, BFBC, HL2 }
 
     public sealed record NotificationRole(GameId Id, string DisplayName, string? Emote);
 
@@ -22,5 +22,6 @@ public static class Constants
         new(GameId.MERCS2,   "Mercenaries 2",      "💵"),
         new(GameId.MOHAIR,   "Medal of Honor",     "🎖️"),
         new(GameId.LOTR,     "Lord of the Rings",  "💍"),
+        new(GameId.HL2,      "Team Fortress 2",    "🔧"),
     ];
 }

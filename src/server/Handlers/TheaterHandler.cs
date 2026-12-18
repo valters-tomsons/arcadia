@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using Arcadia.EA;
 using Arcadia.EA.Constants;
 using Arcadia.Storage;
@@ -361,7 +362,7 @@ public class TheaterHandler
             _logger.LogWarning("Host refused join from player '{Name}'", player.User.Username);
 
             // player is likely banned by the host, fail the EGAM
-            if (server.PartitionId.EndsWith("/BEACH"))
+            if (server.PartitionId.EndsWith("/BEACH") || server.PartitionId.EndsWith("/hl2-2008"))
             {
                 await player.TheaterConnection.SendPacket(TheaterError("EGAM", $"{player.EGAM_TID}", "jden"));
                 return;
@@ -571,10 +572,24 @@ public class TheaterHandler
                     if (key.StartsWith("B-U-") && value is not null) response[key] = value;
                 }
                 break;
+            case "hl2-2008":
+                foreach (var (key, value) in game.Data)
+                {
+                    if (key.StartsWith("B-U-") && value is not null) response[key] = value;
+                }
+
+                response.TryAdd("B-U-IsRanked", "Unranked");
+                response.TryAdd("B-U-MapName", "<none>");
+                break;
         }
 
         var packet = new Packet("GDAT", TheaterTransmissionType.OkResponse, 0, response);
         await _conn.SendPacket(packet);
+    }
+
+    private static string RandomEkey()
+    {
+        return Convert.ToBase64String(RandomNumberGenerator.GetBytes(16)).Replace("=", "%3d");
     }
 
     // CreateGame
@@ -614,7 +629,7 @@ public class TheaterHandler
             Platform = _platform,
             LID = LobbyId,
             UGID = "NOGUID",
-            EKEY = "NOENCYRPTIONKEY",
+            EKEY = _session.PartitionId.EndsWith("/hl2-2008") ? RandomEkey() : "NOENCYRPTIONKEY",
             SECRET = "NOSECRET",
             NAME = request["NAME"],
             Data = new()
