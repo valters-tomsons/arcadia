@@ -20,12 +20,6 @@ public class TheaterHandler
     // All games are created in a single lobby
     private const int LobbyId = 257;
 
-    private static readonly string[] Godfather2GameKeys =
-    [
-        "B-U-DonFlow", "B-U-DonMode", "B-U-DonWager", "B-U-IsStrictNAT", "B-U-MapHash", "B-U-MatchTypeIndex", "B-U-ModeIdx",
-        "B-U-ModeRequested", "B-U-PackedAttributes", "B-U-RankedMatch", "B-U-RoundScore", "B-U-ScoreLimit", "B-U-WeaponIdx",
-    ];
-
     private readonly FrozenDictionary<string, Func<Packet, Task>> _handlers;
 
     private PlasmaSession? _session;
@@ -537,10 +531,22 @@ public class TheaterHandler
                 response.Add("B-U-Mission", game.Data["B-U-Mission"] ?? string.Empty);
                 break;
             case GameId.GODFATHER2:
-                // Attributes the client always reads (RankedMatch: UIOnlineMenu::AddGame and PlayNow's IsRanked); the host's values override them below
-                foreach (var key in Godfather2GameKeys) response.Add(key, "0");
+                response.Add("B-U-DonFlow", game.Data.GetValueOrDefault("B-U-DonFlow", "0"));
+                response.Add("B-U-DonMode", game.Data.GetValueOrDefault("B-U-DonMode", "0"));
+                response.Add("B-U-DonWager", game.Data.GetValueOrDefault("B-U-DonWager", "0"));
+                response.Add("B-U-IsStrictNAT", game.Data.GetValueOrDefault("B-U-IsStrictNAT", "0"));
+                response.Add("B-U-MapHash", game.Data.GetValueOrDefault("B-U-MapHash", "0"));
+                response.Add("B-U-MatchTypeIndex", game.Data.GetValueOrDefault("B-U-MatchTypeIndex", "0"));
+                response.Add("B-U-ModeIdx", game.Data.GetValueOrDefault("B-U-ModeIdx", "0"));
+                response.Add("B-U-ModeRequested", game.Data.GetValueOrDefault("B-U-ModeRequested", "0"));
+                response.Add("B-U-PackedAttributes", game.Data.GetValueOrDefault("B-U-PackedAttributes", "0"));
+                // The in-game browser (UIOnlineMenu::AddGame) and PlayNow matching (IsRanked) both read RankedMatch
+                response.Add("B-U-RankedMatch", game.Data.GetValueOrDefault("B-U-RankedMatch", "0"));
+                response.Add("B-U-RoundScore", game.Data.GetValueOrDefault("B-U-RoundScore", "0"));
+                response.Add("B-U-ScoreLimit", game.Data.GetValueOrDefault("B-U-ScoreLimit", "0"));
+                response.Add("B-U-WeaponIdx", game.Data.GetValueOrDefault("B-U-WeaponIdx", "0"));
 
-                // Pass through every attribute the host published so the browser sees what the host set
+                // Pass through any other attribute the host published so the browser sees what the host set
                 foreach (var (key, value) in game.Data)
                 {
                     if (key.StartsWith("B-U-") && value is not null) response[key] = value;

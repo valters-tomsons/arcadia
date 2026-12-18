@@ -500,85 +500,24 @@ public class FeslHandler
         await _conn.SendPacket(packet);
     }
 
-    private static Packet CreatePresenceEvent(PlasmaSession subject, string show, bool initial)
-    {
-        var data = new Dictionary<string, string>
-        {
-            { "TXN", "AsyncPresenceStatusEvent" },
-            { "owner.id", $"{subject.User.UserId}" },
-            { "owner.name", subject.User.Username },
-            { "owner.type", "1" },
-            { "initial", initial ? "1" : "0" },
-            { "status.show", show },
-            { "status.status", subject.PresenceText },
-            { "status.attributes.{joinable}", subject.PresenceJoinable ? "true" : "false" },
-            { "status.attributes.{voiceenabled}", "false" },
-            { "status.attributes.{passive}", "false" },
-            { "status.attributes.[]", "3" },
-        };
-
-        return new Packet("pres", FeslTransmissionType.SinglePacketRequest, 0, data);
-    }
-
-    private async Task BroadcastPresence(PlasmaSession subject, string show)
-    {
-        foreach (var subscriber in _sharedCache.FindPresenceSubscribers(subject.PartitionId, subject.User.UserId))
-        {
-            if (subscriber.FeslConnection is null) continue;
-
-            try
-            {
-                await subscriber.FeslConnection.SendPacket(CreatePresenceEvent(subject, show, initial: false));
-            }
-            catch (Exception e)
-            {
-                _logger.LogDebug(e, "Failed to deliver presence update to {User}", subscriber.User.Username);
-            }
-        }
-    }
-
-    private async Task HandleSetPresenceStatus(Packet request)
-    {
-        // TODO: Track presence for all games?
-        if (_session is null || _session.Game != GameId.GODFATHER2)
-        {
-            await AcknowledgeRequest(request);
-            return;
-        }
-
-        var show = request["status.show"];
-        _session.PresenceShow = string.IsNullOrEmpty(show) ? "chat" : show;
-        _session.PresenceText = request["status.status"];
-        _session.PresenceJoinable = request["status.attributes.{joinable}"] == "true";
-
-        await AcknowledgeRequest(request);
-        await BroadcastPresence(_session, _session.PresenceShow);
-    }
-
     private async Task HandlePresenceSubscribe(Packet request)
     {
         if (_session is null) throw new NotImplementedException();
-        if (_session.Game == GameId.GODFATHER2)
+
+        // TODO: Track presence for all games?
+        if (_session.Game != GameId.GODFATHER2)
         {
-            await HandleGodfather2PresenceSubscribe(request, _session);
+            await _conn.SendPacket(new Packet("pres", FeslTransmissionType.SinglePacketResponse, request.Id, new Dictionary<string, string>
+            {
+                { "TXN", "PresenceSubscribe" },
+                { "responses.0.outcome", "0" },
+                { "responses.[]", "1" },
+                { "responses.0.owner.type", "1" },
+                { "responses.0.owner.id", $"{_session.User.UserId}" },
+            }));
             return;
         }
 
-        var responseData = new Dictionary<string, string>
-        {
-            { "TXN", "PresenceSubscribe" },
-            { "responses.0.outcome", "0" },
-            { "responses.[]", "1" },
-            { "responses.0.owner.type", "1" },
-            { "responses.0.owner.id", $"{_session.User.UserId}" },
-        };
-
-        var packet = new Packet("pres", FeslTransmissionType.SinglePacketResponse, request.Id, responseData);
-        await _conn.SendPacket(packet);
-    }
-
-    private async Task HandleGodfather2PresenceSubscribe(Packet request, PlasmaSession session)
-    {
         _ = int.TryParse(request["requests.[]"], out var requestCount);
         var watched = new List<(ulong UserId, string Name, PlasmaSession? Online)>();
 
@@ -595,7 +534,7 @@ public class FeslHandler
 
             var online = _sharedCache.FindSessionByUID(userId);
             var name = online?.User.Username ?? _db.FindUserById(userId)?.Username ?? string.Empty;
-            session.PresenceSubscriptions.Add(userId);
+            _session.PresenceSubscriptions.Add(userId);
             watched.Add((userId, name, online));
         }
 
@@ -618,9 +557,27 @@ public class FeslHandler
         // The friends list only turns green after an initial async status event for each online friend
         foreach (var (_, _, online) in watched)
         {
-            if (online is null || online.PartitionId != session.PartitionId) continue;
+            if (online is null || online.PartitionId != _session.PartitionId) continue;
             await _conn.SendPacket(CreatePresenceEvent(online, online.PresenceShow, initial: true));
         }
+    }
+
+    private async Task HandleSetPresenceStatus(Packet request)
+    {
+        // TODO: Track presence for all games?
+        if (_session is null || _session.Game != GameId.GODFATHER2)
+        {
+            await AcknowledgeRequest(request);
+            return;
+        }
+
+        var show = request["status.show"];
+        _session.PresenceShow = string.IsNullOrEmpty(show) ? "chat" : show;
+        _session.PresenceText = request["status.status"];
+        _session.PresenceJoinable = request["status.attributes.{joinable}"] == "true";
+
+        await AcknowledgeRequest(request);
+        await BroadcastPresence(_session, _session.PresenceShow);
     }
 
     private async Task HandleLookupUserInfo(Packet request)
@@ -1158,6 +1115,43 @@ public class FeslHandler
 
         var loginPacket = new Packet("acct", FeslTransmissionType.SinglePacketResponse, req.Id, response);
         await _conn.SendPacket(loginPacket);
+    }
+
+    private static Packet CreatePresenceEvent(PlasmaSession subject, string show, bool initial)
+    {
+        var data = new Dictionary<string, string>
+        {
+            { "TXN", "AsyncPresenceStatusEvent" },
+            { "owner.id", $"{subject.User.UserId}" },
+            { "owner.name", subject.User.Username },
+            { "owner.type", "1" },
+            { "initial", initial ? "1" : "0" },
+            { "status.show", show },
+            { "status.status", subject.PresenceText },
+            { "status.attributes.{joinable}", subject.PresenceJoinable ? "true" : "false" },
+            { "status.attributes.{voiceenabled}", "false" },
+            { "status.attributes.{passive}", "false" },
+            { "status.attributes.[]", "3" },
+        };
+
+        return new Packet("pres", FeslTransmissionType.SinglePacketRequest, 0, data);
+    }
+
+    private async Task BroadcastPresence(PlasmaSession subject, string show)
+    {
+        foreach (var subscriber in _sharedCache.FindPresenceSubscribers(subject.PartitionId, subject.User.UserId))
+        {
+            if (subscriber.FeslConnection is null) continue;
+
+            try
+            {
+                await subscriber.FeslConnection.SendPacket(CreatePresenceEvent(subject, show, initial: false));
+            }
+            catch (Exception e)
+            {
+                _logger.LogDebug(e, "Failed to deliver presence update to {User}", subscriber.User.Username);
+            }
+        }
     }
 
     private async Task DisposeTimers()
