@@ -12,14 +12,15 @@ Discord: https://discord.gg/9WbQFYEt8B
 
 Both PSN and RPCN clients are supported and can play in the same server.
 
-Game                       |   Status      | Live status
+Game                       |   Status      | Notes
 -------------------------- | ----------    | ----- 
-Mercenaries 2              | Online        | No leaderboards.
-Medal of Honor Airborne    | Online        | No stats.
-Lord of the Rings Conquest | Online        | Requires PC or mod on PS3 to host public servers. 
-Battlefield Bad Company 2  | COOP Only     | **Requires Onslaught DLC**. No servers for regular multiplayer.
+Mercenaries 2              | Online        |
+Godfather 2                | Online        |
+Medal of Honor Airborne    | Online        | Unranked.
+Lord of the Rings Conquest | Online        | Unranked. Requires mod to host *public* servers, included in RPCS3.
 Battlefield 1943           | Online        | Requires [Beachmod](https://beachmod.net/) to host servers.
-Battlefield Bad Company    | Online        | Requires [Beachmod](https://beachmod.net/) to host servers.
+Battlefield Bad Company    | Online        | Requires [Beachmod](https://beachmod.net/bc1) to host servers.
+Battlefield Bad Company 2  | COOP Only     | Requires Onslaught DLC. No PvP multiplayer.
 
 ## RPCS3 Configuration
 
