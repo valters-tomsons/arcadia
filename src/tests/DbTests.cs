@@ -95,4 +95,50 @@ public sealed class DbTests
         Assert.Empty(db.GetTopStats("/ps3/TOPSTATS", "score", 3, 2, descending: true, []));
         Assert.Empty(db.GetTopStats("/ps3/TOPSTATS", "score", 0, 2, descending: true, []));
     }
+
+    [Fact]
+    public void UpdateStats_FirstHighLowKeepsSubmittedValue()
+    {
+        var user = new PlasmaUser { UserId = 2, Username = "firstWrite", Platform = "ps3" };
+
+        db.UpdateStatsByUser(user, "/ps3/SIMPSONS", [("low", 2, 219.338), ("high", 1, 12.5)]);
+
+        var stats = db.GetStatsByUser(user, "/ps3/SIMPSONS", ["low", "high"]).ToDictionary(x => x.Key, x => double.Parse(x.Value, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(219.338, stats["low"], 3);
+        Assert.Equal(12.5, stats["high"], 3);
+
+        db.UpdateStatsByUser(user, "/ps3/SIMPSONS", [("low", 2, 300), ("high", 1, 5)]);
+        stats = db.GetStatsByUser(user, "/ps3/SIMPSONS", ["low", "high"]).ToDictionary(x => x.Key, x => double.Parse(x.Value, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(219.338, stats["low"], 3);
+        Assert.Equal(12.5, stats["high"], 3);
+    }
+
+    [Fact]
+    public void GetUserRank_MatchesTopStatsOrdering()
+    {
+        double[] scores = [5, 30, 10, 20, 20];
+        var users = new List<PlasmaUser>();
+        for (var i = 0; i < scores.Length; i++)
+        {
+            var user = db.GetOrCreateUser($"rank{i}", "ps3", null);
+            users.Add(user);
+            db.UpdateStatsByUser(user, "/ps3/RANKME", [("score", 0, scores[i])]);
+        }
+
+        foreach (var descending in new[] { true, false })
+        {
+            var top = db.GetTopStats("/ps3/RANKME", "score", 1, 10, descending, []);
+            for (var i = 0; i < top.Count; i++)
+            {
+                var user = users.First(x => x.Username == top[i].Username);
+                var rank = db.GetUserRank(user, "/ps3/RANKME", "score", descending);
+                Assert.Equal(i + 1, rank?.Rank);
+                Assert.Equal(top[i].Value, rank?.Value);
+            }
+        }
+
+        var nobody = db.GetOrCreateUser("rankNone", "ps3", null);
+        Assert.Null(db.GetUserRank(nobody, "/ps3/RANKME", "score", true));
+        Assert.Null(db.GetUserRank(users[0], "/ps3/RANKME", "missing", true));
+    }
 }
