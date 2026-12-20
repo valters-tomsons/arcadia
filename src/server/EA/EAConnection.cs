@@ -263,8 +263,17 @@ public sealed class EAConnection : IEAConnection
 
         try
         {
-            NetworkStream.Write(buffer);
+            if (NetworkStream is System.Net.Sockets.NetworkStream)
+            {
+                await NetworkStream.WriteAsync(buffer, _cts.Token);
+            }
+            else
+            {
+                NetworkStream.Write(buffer);
+            }
+
             await NetworkStream.FlushAsync(_cts.Token);
+
             _logger?.LogTrace("data sent:{data}", Encoding.ASCII.GetString(buffer));
             return true;
         }
