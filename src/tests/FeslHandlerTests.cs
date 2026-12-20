@@ -207,6 +207,7 @@ public class FeslHandlerTests
         Assert.Equal("4", withMe["stats.[]"]);
         Assert.Equal("viewer", withMe["stats.3.name"]);
         Assert.Equal("11", withMe["stats.3.rank"]);
-        Assert.Equal("1", withMe["stats.3.value"]);
+        // Stats are stored as REAL, so the text may be "1" or "1.0"
+        Assert.Equal(1d, double.Parse(withMe["stats.3.value"], System.Globalization.CultureInfo.InvariantCulture));
     }
 }
