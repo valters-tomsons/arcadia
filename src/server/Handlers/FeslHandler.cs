@@ -934,7 +934,7 @@ public class FeslHandler
         await _conn.SendPacket(packet);
     }
 
-    // No owner (or ourselves) is the sender; anyone may write anyone's stats, game hosts write their players'
+    // No owner (or ourselves) is the sender; anyone may read anyone's stats
     private PlasmaUser? FindStatsOwner(string ownerId)
     {
         if (!ulong.TryParse(ownerId, out var uid) || uid == 0 || uid == _session!.User.UserId) return _session!.User;
@@ -957,6 +957,12 @@ public class FeslHandler
             if (owner is null)
             {
                 _logger.LogWarning("Ignoring stats of unknown owner {Owner}", request[$"u.{o}.o"]);
+                continue;
+            }
+
+            if (owner.UserId != _session.User.UserId && !_sharedCache.GetPartitionServers(_session.PartitionId).Any(x => x.UID == _session.User.UserId && x.ConnectedPlayers.ContainsKey(owner.UserId)))
+            {
+                _logger.LogWarning("Ignoring {Owner} stats, not in game hosted by {Sender}", owner.Username, _session.User.Username);
                 continue;
             }
 
