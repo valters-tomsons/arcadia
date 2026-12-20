@@ -17,7 +17,8 @@ public record ArcadiaSettings
         (int)FeslGamePort.LotrConquest,
         (int)FeslGamePort.CNCRA3,
         (int)FeslGamePort.BadCompanyPS3,
-        (int)FeslGamePort.Godfather2
+        (int)FeslGamePort.Godfather2,
+        (int)FeslGamePort.SimpsonsGame
     ];
 
     public int MessengerPort { get; init; } = 42069;

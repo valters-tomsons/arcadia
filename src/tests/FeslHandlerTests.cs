@@ -171,4 +171,43 @@ public class FeslHandlerTests
         Assert.Empty(self.PresenceSubscriptions);
         Assert.Empty(responses);
     }
+
+    [Fact]
+    public async Task GetTopNAndMe_AppendsCallerWhenOutsideWindow()
+    {
+        for (var i = 0; i < 10; i++)
+        {
+            var user = db.GetOrCreateUser($"player{i}", "PC", null);
+            db.UpdateStatsByUser(user, "/ps3/BEACH", [("score", 0, 100 + i)]);
+        }
+
+        var session = await Login("beach-ps3", "viewer");
+        db.UpdateStatsByUser(session.User, "/ps3/BEACH", [("score", 0, 1)]);
+
+        async Task<Packet> Request(string txn)
+        {
+            await handler.HandlePacket(new Packet("rank", SinglePacketRequest, 1, new()
+            {
+                ["TXN"] = txn,
+                ["key"] = "score",
+                ["minRank"] = "1",
+                ["maxRank"] = "3",
+                ["rankOrder"] = "0",
+            }));
+            Assert.True(responses.TryDequeue(out var response));
+            return response;
+        }
+
+        var topN = await Request("GetTopN");
+        Assert.Equal("3", topN["stats.[]"]);
+        Assert.False(topN.DataDict.ContainsKey("stats.0.addStats.[]"));
+        Assert.Equal("player9", topN["stats.0.name"]);
+
+        var withMe = await Request("GetTopNAndMe");
+        Assert.Equal("4", withMe["stats.[]"]);
+        Assert.Equal("viewer", withMe["stats.3.name"]);
+        Assert.Equal("11", withMe["stats.3.rank"]);
+        // Stats are stored as REAL, so the text may be "1" or "1.0"
+        Assert.Equal(1d, double.Parse(withMe["stats.3.value"], System.Globalization.CultureInfo.InvariantCulture));
+    }
 }

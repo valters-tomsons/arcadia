@@ -89,6 +89,8 @@ public class FeslHandler
             ["pres/SetPresenceStatus"] = HandleSetPresenceStatus,
             ["rank/GetStats"] = HandleGetStats,
             ["rank/GetStatsForOwners"] = HandleGetStats,
+            ["rank/GetTopN"] = HandleGetTopN,
+            ["rank/GetTopNAndMe"] = HandleGetTopNAndMe,
             ["rank/GetTopNAndStats"] = HandleGetTopNAndStats,
             ["rank/GetRankedStats"] = HandleGetRankedStats,
             ["rank/GetRankedStatsForOwners"] = HandleGetRankedStatsForOwners,
@@ -398,14 +400,20 @@ public class FeslHandler
         await _conn.SendPacket(packet);
     }
 
-    private async Task HandleGetTopNAndStats(Packet request)
+    private Task HandleGetTopN(Packet request) => SendTopN(request, withAddStats: false, includeMe: false);
+
+    private Task HandleGetTopNAndMe(Packet request) => SendTopN(request, withAddStats: false, includeMe: true);
+
+    private Task HandleGetTopNAndStats(Packet request) => SendTopN(request, withAddStats: true, includeMe: false);
+
+    private async Task SendTopN(Packet request, bool withAddStats, bool includeMe)
     {
         var responseData = new Dictionary<string, string> { { "TXN", request.TXN } };
 
         _ = int.TryParse(request["minRank"], out var minRank);
         _ = int.TryParse(request["maxRank"], out var maxRank);
         _ = int.TryParse(request["rankOrder"], out var rankOrder);
-        var keyCount = ParseCount(request["keys.[]"], MaxListItems);
+        var keyCount = withAddStats ? ParseCount(request["keys.[]"], MaxListItems) : 0;
 
         // Raw client values: clamp before computing the range so extreme values can't overflow past the cap
         minRank = Math.Max(minRank, 1);
@@ -414,19 +422,38 @@ public class FeslHandler
         var extraKeys = new string[keyCount];
         for (var i = 0; i < keyCount; i++) extraKeys[i] = request[$"keys.{i}"];
 
-        IReadOnlyList<Database.TopStatRow> rows = _session is null || string.IsNullOrEmpty(request["key"])
-            ? Array.Empty<Database.TopStatRow>()
-            : _db.GetTopStats(_session.PartitionId, request["key"], minRank, maxRank, descending: rankOrder == 0, extraKeys);
+        var rankKey = request["key"];
+        var descending = rankOrder == 0;
+        var hasQuery = _session is not null && !string.IsNullOrEmpty(rankKey);
 
-        responseData.Add("stats.[]", $"{rows.Count}");
-        for (var i = 0; i < rows.Count; i++)
+        IReadOnlyList<Database.TopStatRow> rows = hasQuery
+            ? _db.GetTopStats(_session!.PartitionId, rankKey, minRank, maxRank, descending, extraKeys)
+            : Array.Empty<Database.TopStatRow>();
+
+        var entries = rows.Select((row, i) => (Row: row, Rank: minRank + i)).ToList();
+
+        // GetTopNAndMe also lists us when we're outside the range
+        if (includeMe && hasQuery && entries.TrueForAll(x => x.Row.UserId != _session!.User.UserId))
         {
-            var row = rows[i];
-            responseData.Add($"stats.{i}.rank", $"{minRank + i}");
+            var me = _db.GetUserRank(_session!.User, _session.PartitionId, rankKey, descending);
+            if (me is not null)
+            {
+                var self = new Database.TopStatRow(_session.User.UserId, _session.User.Username, me.Value.Value, []);
+                entries.Add((self, me.Value.Rank));
+            }
+        }
+
+        responseData.Add("stats.[]", $"{entries.Count}");
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var (row, rank) = entries[i];
+            responseData.Add($"stats.{i}.rank", $"{rank}");
             responseData.Add($"stats.{i}.owner", $"{row.UserId}");
             responseData.Add($"stats.{i}.name", row.Username);
             responseData.Add($"stats.{i}.value", row.Value);
             responseData.Add($"stats.{i}.text", row.Value);
+
+            if (!withAddStats) continue;
 
             // the client reads the additional stat count from entry 0 only, so every entry carries the full key list
             responseData.Add($"stats.{i}.addStats.[]", $"{keyCount}");
@@ -439,7 +466,7 @@ public class FeslHandler
             }
         }
 
-        if (rows.Count == 0)
+        if (withAddStats && entries.Count == 0)
         {
             responseData.Add("stats.0.addStats.[]", "0");
         }
@@ -455,12 +482,8 @@ public class FeslHandler
         var keyCount = ParseCount(request["keys.[]"], MaxStatKeys);
         var ownerCount = ParseCount(request["owners.[]"], MaxListItems);
 
-        var responseData = new Dictionary<string, string>
-        {
-            { "TXN", request.TXN },
-            { "rankedStats.[]", $"{ownerCount}" },
-            { "rankedStats.0.rankedStats.[]", $"{keyCount}" }
-        };
+        _ = int.TryParse(request["rankOrder"], out var rankOrder);
+        var descending = rankOrder == 0;
 
         var keys = new string[keyCount];
         for (var i = 0; i < keyCount; i++)
@@ -468,20 +491,43 @@ public class FeslHandler
             keys[i] = request.DataDict[$"keys.{i}"];
         }
 
+        // Skip friends that never played
+        var entries = new List<(string OwnerId, IReadOnlyDictionary<string, string> Stats, PlasmaUser Owner)>();
         for (var i = 0; i < ownerCount; i++)
         {
-            var ownerId = request.DataDict[$"owners.{i}.ownerId"];
-            var owner = FindStatsOwner(ownerId);
-            var ownerResults = owner is null ? new Dictionary<string, string>() : _db.GetStatsByUser(owner, _session.PartitionId, keys);
-            responseData.Add($"rankedStats.{i}.ownerId", ownerId);
-            responseData.Add($"rankedStats.{i}.ownerType", "1");
+            var ownerId = request[$"owners.{i}.ownerId"];
+
+            // Not FindStatsOwner, bad ids would resolve to ourselves
+            var owner = ulong.TryParse(ownerId, out var uid) && uid != 0
+                ? (uid == _session.User.UserId ? _session.User : _db.FindUserById(uid))
+                : null;
+            if (owner is null) continue;
+
+            var ownerResults = _db.GetStatsByUser(owner, _session.PartitionId, keys);
+            if (ownerResults.Count == 0) continue;
+
+            entries.Add((ownerId, ownerResults, owner));
+        }
+
+        var responseData = new Dictionary<string, string>
+        {
+            { "TXN", request.TXN },
+            { "rankedStats.[]", $"{entries.Count}" },
+            { "rankedStats.0.rankedStats.[]", $"{keyCount}" }
+        };
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var (ownerId, ownerResults, owner) = entries[i];
+            responseData[$"rankedStats.{i}.ownerId"] = ownerId;
+            responseData[$"rankedStats.{i}.ownerType"] = "1";
 
             for (var j = 0; j < keyCount; j++)
             {
-                var statName = request.DataDict[$"keys.{j}"];
-                responseData.Add($"rankedStats.{i}.rankedStats.{j}.key", statName);
+                var rank = ownerResults.ContainsKey(keys[j]) ? _db.GetUserRank(owner, _session.PartitionId, keys[j], descending)?.Rank : null;
+                responseData.Add($"rankedStats.{i}.rankedStats.{j}.key", keys[j]);
                 responseData.Add($"rankedStats.{i}.rankedStats.{j}.value", ownerResults.GetValueOrDefault(keys[j], MissingStatValue));
-                responseData.Add($"rankedStats.{i}.rankedStats.{j}.rank", "-1");
+                responseData.Add($"rankedStats.{i}.rankedStats.{j}.rank", $"{rank ?? -1}");
             }
         }
 

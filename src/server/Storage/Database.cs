@@ -252,8 +252,14 @@ public sealed class Database
             """
             INSERT OR REPLACE INTO stats (Username, Platform, Subdomain, Key, Value)
             SELECT @Username, @Platform, @Subdomain, @Key,
-                CASE @Type WHEN 1 THEN MAX(Current, @Value) WHEN 2 THEN MIN(Current, @Value) WHEN 3 THEN Current + @Value WHEN 4 THEN Current - @Value ELSE @Value END
-            FROM (SELECT COALESCE((SELECT CAST(Value AS REAL) FROM stats WHERE Username = @Username AND Platform = @Platform AND Subdomain = @Subdomain AND Key = @Key), 0) AS Current)
+                CASE @Type
+                    WHEN 1 THEN COALESCE(MAX(Current, @Value), @Value)
+                    WHEN 2 THEN COALESCE(MIN(Current, @Value), @Value)
+                    WHEN 3 THEN COALESCE(Current, 0) + @Value
+                    WHEN 4 THEN COALESCE(Current, 0) - @Value
+                    ELSE @Value
+                END
+            FROM (SELECT (SELECT CAST(Value AS REAL) FROM stats WHERE Username = @Username AND Platform = @Platform AND Subdomain = @Subdomain AND Key = @Key) AS Current)
             """,
             updates);
         }
@@ -309,6 +315,51 @@ public sealed class Database
         {
             _logger.LogError(e, "Failed to get top stats: {Message}", e.Message);
             return [];
+        }
+    }
+
+    /// <summary>A user's value and 1-based rank for the given key, or null if they have none.</summary>
+    public (string Value, int Rank)? GetUserRank(PlasmaUser user, string partitionId, string key, bool descending)
+    {
+        if (!_initialized ||
+            string.IsNullOrWhiteSpace(key) ||
+            string.IsNullOrWhiteSpace(user.Username) ||
+            string.IsNullOrWhiteSpace(user.Platform)
+        ) return null;
+
+        var subdomain = partitionId.Split('/').LastOrDefault();
+        if (string.IsNullOrWhiteSpace(subdomain)) return null;
+
+        try
+        {
+            using var conn = _serviceProvider.GetRequiredService<IDbConnection>();
+
+            // Same ordering as GetTopStats: value, then username
+            var ahead = descending ? ">" : "<";
+            var row = conn.QueryFirstOrDefault(
+            $"""
+            SELECT
+                s.Value AS Value,
+                1 + (
+                    SELECT COUNT(*) FROM stats o
+                    JOIN users ou ON ou.Username = o.Username AND ou.Platform = o.Platform
+                    WHERE o.Subdomain = s.Subdomain AND o.Key = s.Key AND (
+                        CAST(o.Value AS REAL) {ahead} CAST(s.Value AS REAL) OR
+                        (CAST(o.Value AS REAL) = CAST(s.Value AS REAL) AND o.Username < s.Username)
+                    )
+                ) AS Rank
+            FROM stats s
+            WHERE s.Username = @Username AND s.Platform = @Platform AND s.Subdomain = @Subdomain AND s.Key = @Key
+            """,
+            new { user.Username, user.Platform, Subdomain = subdomain, Key = key });
+
+            if (row is null) return null;
+            return ((string)row.Value, (int)(long)row.Rank);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Failed to get user rank: {Message}", e.Message);
+            return null;
         }
     }
 
