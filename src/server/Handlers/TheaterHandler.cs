@@ -708,7 +708,8 @@ public class TheaterHandler
         if (long.TryParse(request["GID"], out var gid) &&
             int.TryParse(request["PID"], out var pid) &&
             _sharedCache.GetGameByGid(_session!.PartitionId, gid) is { } game &&
-            game.ConnectedPlayers.Values.FirstOrDefault(x => x.PID == pid) is { } player)
+            game.ConnectedPlayers.Values.FirstOrDefault(x => x.PID == pid) is { } player &&
+            (game.UID == _session.User.UserId || player.User.UserId == _session.User.UserId))
         {
             _nat.Joined(player.User.UserId, gid);
         }
@@ -728,6 +729,12 @@ public class TheaterHandler
         await _conn.SendPacket(packet);
 
         var gid = int.Parse(request["GID"]);
+        if (_sharedCache.GetGameByGid(_session!.PartitionId, gid) is { } game && game.UID != _session.User.UserId)
+        {
+            _logger.LogWarning("Ignoring EGRS for game {Gid} from non-host '{Name}'", gid, _session.User.Username);
+            return;
+        }
+
         await FinishPlayerEnterGameRequest(request, gid);
     }
 
@@ -760,11 +767,14 @@ public class TheaterHandler
         var gid = long.Parse(request["GID"]);
         var game = _sharedCache.GetGameByGid(_session!.PartitionId, gid) ?? throw new NotImplementedException();
 
-        _sharedCache.UpsertGameServerDataByGid(gid, request.DataDict);
-
-        if (!string.IsNullOrWhiteSpace(request["B-U-level"]))
+        if (game.UID == _session.User.UserId)
         {
-            game.CanJoin = true;
+            _sharedCache.UpsertGameServerDataByGid(gid, request.DataDict);
+
+            if (!string.IsNullOrWhiteSpace(request["B-U-level"]))
+            {
+                game.CanJoin = true;
+            }
         }
 
         return Task.CompletedTask;
@@ -802,7 +812,10 @@ public class TheaterHandler
         var packet = new Packet("RGAM", TheaterTransmissionType.OkResponse, 0, response);
         await _conn.SendPacket(packet);
 
-        await _sharedCache.RemoveGameListing(game);
+        if (game.UID == _session.User.UserId)
+        {
+            await _sharedCache.RemoveGameListing(game);
+        }
     }
 
     private async Task HandlePLVT(Packet request)
@@ -812,7 +825,7 @@ public class TheaterHandler
 
         var pid = int.Parse(request["PID"]);
         var player = game.ConnectedPlayers.Values.FirstOrDefault(x => x.PID == pid);
-        if (player is not null)
+        if (player is not null && (game.UID == _session.User.UserId || player.User.UserId == _session.User.UserId))
         {
             game.ConnectedPlayers.Remove(player.User.UserId, out var _);
         }
