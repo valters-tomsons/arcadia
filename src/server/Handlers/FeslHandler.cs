@@ -26,6 +26,8 @@ public class FeslHandler
     private PlasmaSession? _session;
 
     private const string MissingStatValue = "0.0";
+    private const int MaxStatKeys = 2000;
+    private const int MaxListItems = 200;
 
     private string clientString = string.Empty;
     private string partitionId = string.Empty;
@@ -314,14 +316,8 @@ public class FeslHandler
             { "TXN", "GetStats" },
         };
 
-        var keysStr = request.DataDict["keys.[]"] ?? "0";
-        responseData.Add("stats.[]", keysStr);
-
-        var keyCount = int.Parse(keysStr, CultureInfo.InvariantCulture);
-        if (keyCount > 2000)
-        {
-            throw new($"Too many stat keys '{keyCount}' in a request!");
-        }
+        var keyCount = ParseCount(request["keys.[]"], MaxStatKeys);
+        responseData.Add("stats.[]", $"{keyCount}");
 
         var keys = new string[keyCount];
         var values = new string[keyCount];
@@ -379,14 +375,8 @@ public class FeslHandler
             { "rankedStats.0.ownerType", "1" },
         };
 
-        var keysStr = request.DataDict["keys.[]"] ?? "0";
-        responseData.Add("rankedStats.0.rankedStats.[]", keysStr);
-
-        var keyCount = int.Parse(keysStr, CultureInfo.InvariantCulture);
-        if (keyCount > 2000)
-        {
-            throw new($"Too many stat keys '{keyCount}' in a request!");
-        }
+        var keyCount = ParseCount(request["keys.[]"], MaxStatKeys);
+        responseData.Add("rankedStats.0.rankedStats.[]", $"{keyCount}");
 
         var keys = new string[keyCount];
         for (var i = 0; i < keyCount; i++)
@@ -415,8 +405,7 @@ public class FeslHandler
         _ = int.TryParse(request["minRank"], out var minRank);
         _ = int.TryParse(request["maxRank"], out var maxRank);
         _ = int.TryParse(request["rankOrder"], out var rankOrder);
-        _ = int.TryParse(request["keys.[]"], out var keyCount);
-        if (keyCount is < 0 or > 200) keyCount = 0;
+        var keyCount = ParseCount(request["keys.[]"], MaxListItems);
 
         // Raw client values: clamp before computing the range so extreme values can't overflow past the cap
         minRank = Math.Max(minRank, 1);
@@ -463,8 +452,8 @@ public class FeslHandler
     {
         if (_session is null) throw new NotImplementedException();
 
-        var keyCount = int.Parse(request.DataDict.GetValueOrDefault("keys.[]", "0"));
-        var ownerCount = int.Parse(request.DataDict.GetValueOrDefault("owners.[]", "0"));
+        var keyCount = ParseCount(request["keys.[]"], MaxStatKeys);
+        var ownerCount = ParseCount(request["owners.[]"], MaxListItems);
 
         var responseData = new Dictionary<string, string>
         {
@@ -518,7 +507,7 @@ public class FeslHandler
             return;
         }
 
-        _ = int.TryParse(request["requests.[]"], out var requestCount);
+        var requestCount = ParseCount(request["requests.[]"], MaxListItems);
         var watched = new List<(ulong UserId, string Name, PlasmaSession? Online)>();
 
         for (var i = 0; i < requestCount; i++)
@@ -584,11 +573,7 @@ public class FeslHandler
     {
         if (_session is null) throw new NotImplementedException();
 
-        int queryCount = 0;
-        if (request.DataDict.TryGetValue("userInfo.[]", out var reqCount) && !string.IsNullOrWhiteSpace(reqCount))
-        {
-            queryCount = int.Parse(reqCount);
-        }
+        var queryCount = ParseCount(request["userInfo.[]"], MaxListItems);
 
         var responseData = new Dictionary<string, string>
         {
@@ -945,13 +930,14 @@ public class FeslHandler
     {
         if (_session is null) throw new NotImplementedException();
 
-        if (!int.TryParse(request["u.[]"], out var ownerCount)) ownerCount = 1;
+        var ownerCount = int.TryParse(request["u.[]"], out _) ? ParseCount(request["u.[]"], MaxListItems) : 1;
 
         List<OnslaughtLevelCompleteMessage>? onslaughtStats = null;
 
         for (var o = 0; o < ownerCount; o++)
         {
-            if (!int.TryParse(request[$"u.{o}.s.[]"], out var statsCount) || statsCount < 1) continue;
+            var statsCount = ParseCount(request[$"u.{o}.s.[]"], MaxStatKeys);
+            if (statsCount < 1) continue;
 
             var owner = FindStatsOwner(request[$"u.{o}.o"]);
             if (owner is null)
@@ -1158,6 +1144,13 @@ public class FeslHandler
                 _logger.LogDebug(e, "Failed to deliver presence update to {User}", subscriber.User.Username);
             }
         }
+    }
+
+    // Because client-supplied size controls allocations, anything outside 0..max is treated as an empty list
+    private static int ParseCount(string value, int max)
+    {
+        _ = int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var count);
+        return count is < 0 || count > max ? 0 : count;
     }
 
     private async Task DisposeTimers()
