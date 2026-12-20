@@ -42,6 +42,8 @@ Battlefield Bad Company 2  | COOP Only     | Requires Onslaught DLC. No PvP mult
 * *[And799](https://www.youtube.com/@andersson799)* for devmenu and general frostbite knowledge
 * [PSRewired](https://psrewired.com): `1UP` for inclusion in DNS, `Dorian_D` for packet captures
 * [Battlefield Modding](https://duckduckgo.com/?t=ffab&q=battlefield+modding+discord) community
+* [Johann Frei](https://github.com/j-frei) for help with LOTR:Conquest
+* [Roberto Pitzini](https://github.com/robertopitzini) for fixing Godfather 2
 
 ## Resources
 
