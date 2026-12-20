@@ -55,14 +55,14 @@ AsymmetricCipherKeyPair ConstructRsaKeyPair()
     BigInteger n = p.Multiply(q);
     BigInteger phi = p.Subtract(BigInteger.One).Multiply(q.Subtract(BigInteger.One));
     BigInteger d = e.ModInverse(phi);
-    
+
     BigInteger dP = d.Remainder(p.Subtract(BigInteger.One));
     BigInteger dQ = d.Remainder(q.Subtract(BigInteger.One));
     BigInteger qInv = q.ModInverse(p);
 
     var publicKeyParams = new RsaKeyParameters(false, n, e);
     var privateKeyParams = new RsaPrivateCrtKeyParameters(n, e, d, p, q, dP, dQ, qInv);
-    
+
     return new AsymmetricCipherKeyPair(publicKeyParams, privateKeyParams);
 }
 
@@ -196,5 +196,5 @@ void LogLine(string? message = null, ConsoleColor? color = null)
 
     Console.ForegroundColor = (ConsoleColor)color;
     Console.WriteLine(message);
-    Console.ForegroundColor =  DefaultConsoleColor;
+    Console.ForegroundColor = DefaultConsoleColor;
 }

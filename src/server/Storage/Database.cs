@@ -102,8 +102,8 @@ public sealed class Database
     {
         if (!_initialized) return;
 
-            using var conn = _serviceProvider.GetRequiredService<IDbConnection>();
-            conn.Execute("INSERT INTO server_startup DEFAULT VALUES");
+        using var conn = _serviceProvider.GetRequiredService<IDbConnection>();
+        conn.Execute("INSERT INTO server_startup DEFAULT VALUES");
     }
 
     public void RecordOnslaughtCompletion(OnslaughtLevelCompleteMessage[] messages)

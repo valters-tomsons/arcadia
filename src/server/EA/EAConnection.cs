@@ -180,7 +180,7 @@ public sealed class EAConnection : IEAConnection
         }
 
         var packetBuffer = await packet.Serialize();
-        
+
         if (packetBuffer.Length > 8064)
         {
             return await SendMultiPacket(packet, packetBuffer);
@@ -192,7 +192,7 @@ public sealed class EAConnection : IEAConnection
     private async Task<bool> SendMultiPacket(Packet originalPacket, byte[] fullPacketBuffer)
     {
         var dataPortion = fullPacketBuffer[Packet.HEADER_SIZE..];
-        
+
         var rawChunks = new List<byte[]>();
         for (int i = 0; i < dataPortion.Length; i += 6000)
         {
@@ -201,7 +201,7 @@ public sealed class EAConnection : IEAConnection
             Array.Copy(dataPortion, i, chunk, 0, chunkLength);
             rawChunks.Add(chunk);
         }
-        
+
         var base64Chunks = new List<string>();
         uint totalBase64Size = 0;
         foreach (var rawChunk in rawChunks)
@@ -225,25 +225,25 @@ public sealed class EAConnection : IEAConnection
                 // BC1 (Fesl SDK 3.5) sizes its reassembly buffer from decodedSize
                 ["decodedSize"] = dataPortion.Length.ToString()
             };
-            
+
             var chunkPacket = new Packet(
                 originalPacket.Type,
                 FeslTransmissionType.MultiPacketResponse,
                 originalPacket.Id,
                 chunkData
             );
-            
+
             var chunkBuffer = await chunkPacket.Serialize();
-            
+
             _logger?.LogTrace("Sending multi-packet part - ID: {id}, Base64 Chunk Size: {chunkSize}, Part: {part}/{total}, Packet Size: {packetSize}",
                 originalPacket.Id, base64Chunk.Length, i + 1, base64Chunks.Count, chunkBuffer.Length);
-            
+
             if (!await SendBinary(chunkBuffer))
             {
                 return false;
             }
         }
-        
+
         return true;
     }
 

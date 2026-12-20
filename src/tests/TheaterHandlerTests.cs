@@ -37,7 +37,8 @@ public class TheaterHandlerTests
     [InlineData("PS3", "0")]
     public async Task ClientConn_ServerResponds(string plat, string prot)
     {
-        Dictionary<string, string> requestData = new() {
+        Dictionary<string, string> requestData = new()
+        {
             ["TID"] = "0",
             ["PLAT"] = plat,
             ["PROT"] = prot

@@ -24,7 +24,7 @@ public class StaticFileHostedService(IOptions<FileServerSettings> settings, ILog
         }
 
         _absoluteRootPath = Path.GetFullPath(_settings.ContentRoot);
-        if(!_absoluteRootPath.EndsWith('/'))
+        if (!_absoluteRootPath.EndsWith('/'))
         {
             _absoluteRootPath += '/';
         }
@@ -90,7 +90,7 @@ public class StaticFileHostedService(IOptions<FileServerSettings> settings, ILog
 
         var pathIsBounded = filePath.StartsWith(_absoluteRootPath, StringComparison.OrdinalIgnoreCase);
         var pathIsFile = File.Exists(filePath) && !Directory.Exists(filePath);
-        
+
         return pathIsBounded && pathIsFile ? filePath : null;
     }
 

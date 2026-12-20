@@ -69,7 +69,8 @@ var host = Host.CreateDefaultBuilder()
         services.AddLogging(log =>
         {
             log.ClearProviders();
-            log.AddSimpleConsole(x => {
+            log.AddSimpleConsole(x =>
+            {
                 x.IncludeScopes = true;
                 x.SingleLine = true;
                 x.TimestampFormat = "[HH:mm:ss::fff] ";

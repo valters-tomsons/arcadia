@@ -738,7 +738,7 @@ public class FeslHandler
         var packet = new Packet(request.Type, FeslTransmissionType.SinglePacketResponse, request.Id, loginResponseData);
         await _conn.SendPacket(packet);
     }
-    
+
     private async Task HandleNuLoginPersona(Packet request)
     {
         var loginResponseData = new Dictionary<string, string>
@@ -763,7 +763,7 @@ public class FeslHandler
         };
 
         var groupName = request["groupName"];
-        switch(groupName)
+        switch (groupName)
         {
             case "BFBC2PS3":
                 response.AddEntitlements(_session.User.UserId, [

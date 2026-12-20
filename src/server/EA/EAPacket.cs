@@ -72,7 +72,7 @@ public readonly struct Packet
 
     public string Type { get; }
     public uint Id { get; }
-    public uint TransmissionType { get;  }
+    public uint TransmissionType { get; }
     public uint Length { get; }
     public byte[]? Data { get; }
     public byte[]? Checksum { get; }

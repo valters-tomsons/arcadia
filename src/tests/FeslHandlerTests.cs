@@ -57,7 +57,8 @@ public class FeslHandlerTests
     [InlineData("beach-ps3")]
     public async Task ClientHello_Responds_ServerHelloAndMemCheck(string clientString, string? clientType = null)
     {
-        Dictionary<string, string> requestData = new() {
+        Dictionary<string, string> requestData = new()
+        {
             ["TXN"] = "Hello",
             ["clientString"] = clientString,
             ["sku"] = "ps3"
@@ -74,7 +75,7 @@ public class FeslHandlerTests
         Assert.Equal("ps3", serverHello["domainPartition.domain"]);
 
         Assert.True(responses.TryDequeue(out var memCheck));
-        Assert.Equal("fsys", memCheck .Type);
+        Assert.Equal("fsys", memCheck.Type);
         Assert.Equal("MemCheck", memCheck.TXN);
     }
 
