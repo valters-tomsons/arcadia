@@ -20,6 +20,8 @@ public class TheaterHandler
     // All games are created in a single lobby
     private const int LobbyId = 257;
 
+    private const int MaxBracketSize = 256;
+
     private readonly FrozenDictionary<string, Func<Packet, Task>> _handlers;
 
     private PlasmaSession? _session;
@@ -749,6 +751,7 @@ public class TheaterHandler
         else
         {
             if (1 > _UBRA_TID) throw new NotImplementedException("Tried to UBRA without START");
+            if (tid - _UBRA_TID >= MaxBracketSize) throw new NotImplementedException("Tried to UBRA too many updates");
 
             for (var i = _UBRA_TID; i < tid + 1; i++)
             {
