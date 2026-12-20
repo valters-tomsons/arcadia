@@ -29,6 +29,7 @@ public sealed class EAConnection : IEAConnection
     public Stream? NetworkStream { get; private set; }
 
     private const int ReadBufferSize = 8192;
+    private const int MaxMultiPacketSize = 1024 * 1024;
     private static readonly ArrayPool<byte> _bufferPool = ArrayPool<byte>.Shared;
 
     private ILogger? _logger;
@@ -115,6 +116,11 @@ public sealed class EAConnection : IEAConnection
 
                     var partPayload = Convert.FromBase64String(encodedPart);
                     var size = uint.Parse(packet["size"]);
+                    if (size > MaxMultiPacketSize)
+                    {
+                        _logger?.LogCritical("Unexpected multi-packet size={size}", size);
+                        yield break;
+                    }
 
                     _logger?.LogTrace("Multi-packet part received - ID: {id}, Declared Size: {size}, Part Size: {partSize}", packet.Id, size, encodedPart.Length);
 
