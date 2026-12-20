@@ -1,5 +1,8 @@
 using System.Text;
 using Arcadia.EA;
+using NPTicket;
+using NPTicket.Verification;
+using NPTicket.Verification.Keys;
 
 namespace Arcadia;
 
@@ -120,9 +123,9 @@ public static class Utils
         return Enum.TryParse<GameId>(partitionId.AsSpan(partitionId.LastIndexOf('/') + 1), out var game) ? game : null;
     }
 
-    public static string? GetOnlinePlatformName(string signature) => signature switch
+    public static string? GetOnlinePlatformName(byte[] ticketData, Ticket ticket) => ticket.SignatureIdentifier switch
     {
-        "RPCN" => "RPCN",
+        "RPCN" when new TicketVerifier(ticketData, ticket, RpcnSigningKey.Instance).IsTicketValid() => "RPCN",
         "8-�" => "PSN",
         _ => null
     };

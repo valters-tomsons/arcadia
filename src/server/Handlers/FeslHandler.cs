@@ -817,7 +817,14 @@ public class FeslHandler
 
         ArgumentException.ThrowIfNullOrWhiteSpace(onlineId);
 
-        var platform = Utils.GetOnlinePlatformName(ticket.SignatureIdentifier) ?? throw new("Cannot create PS3 login without online platform!");
+        var platform = Utils.GetOnlinePlatformName(ticketBytes, ticket);
+        if (platform is null)
+        {
+            _logger.LogWarning("Refusing unverified ticket for {TitleId}", ticket.TitleId);
+            await SendError(request, 101);
+            return;
+        }
+
         _session = await _sharedCache.CreatePlasmaConnection(_conn, onlineId, clientString, partitionId, platform, ticket.UserId);
 
         _db.RecordLoginMetric(ticket, _session.User.Platform);
@@ -849,6 +856,14 @@ public class FeslHandler
         var ticket = Ticket.ReadFromBytes(ticketBytes);
         var onlineId = ticket.Username;
 
+        var platform = Utils.GetOnlinePlatformName(ticketBytes, ticket);
+        if (platform is null)
+        {
+            _logger.LogWarning("Refusing unverified ticket for {TitleId}", ticket.TitleId);
+            await SendError(request, 101);
+            return;
+        }
+
         var existingSession = _sharedCache.FindPartitionSessionByUser(partitionId, onlineId);
         if (existingSession is not null)
         {
@@ -856,7 +871,6 @@ public class FeslHandler
             return;
         }
 
-        var platform = Utils.GetOnlinePlatformName(ticket.SignatureIdentifier) ?? throw new("Cannot create PS3 login without online platform!");
         _session = await _sharedCache.CreatePlasmaConnection(_conn, onlineId, clientString, partitionId, platform, ticket.UserId);
 
         _db.RecordLoginMetric(ticket, _session.User.Platform);
