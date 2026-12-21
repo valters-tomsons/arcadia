@@ -119,6 +119,8 @@ public static class Utils
 
     public static GameId? GetGameId(string partitionId)
     {
+        if (partitionId.EndsWith("/hl2-2008")) return GameId.HL2;
+
         // TODO: don't use built-in enum parser
         return Enum.TryParse<GameId>(partitionId.AsSpan(partitionId.LastIndexOf('/') + 1), out var game) ? game : null;
     }

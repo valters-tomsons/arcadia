@@ -29,6 +29,16 @@ public class FeslHandler
     private const int MaxStatKeys = 2000;
     private const int MaxListItems = 200;
 
+    public const string TeamFortress2PointsKey = "TP";
+    public const string TeamFortress2RatingKey = "TR";
+    public const double TeamFortress2DefaultRating = 1500;
+
+    private static readonly Dictionary<string, string> TeamFortress2Constants = new()
+    {
+        ["A"] = "1000.0", ["B"] = "50.0", ["C"] = "16.0", ["D"] = "5.0", ["E"] = "28.0",
+        ["F"] = "20.0", ["G"] = "400.0", ["H"] = "90.0", ["I"] = "4.0", ["J"] = "2.0",
+    };
+
     private string clientString = string.Empty;
     private string partitionId = string.Empty;
     private string subDomain = string.Empty;
@@ -42,6 +52,9 @@ public class FeslHandler
 
     private readonly Timer _pingTimer;
     private readonly Timer _memchTimer;
+
+    private CancellationToken _ct;
+    private CancellationTokenSource? _playNowCts;
 
     public FeslHandler(IEAConnection conn, ILogger<FeslHandler> logger, IOptions<ArcadiaSettings> settings, SharedCounters sharedCounters, ConnectionManager sharedCache, StatsStorage stats, Database db)
     {
@@ -66,6 +79,7 @@ public class FeslHandler
             ["fsys/GetPingSites"] = HandleGetPingSites,
             ["fsys/Goodbye"] = HandleGoodbye,
             ["pnow/Start"] = HandlePlayNow,
+            ["pnow/Cancel"] = HandleCancelPlayNow,
             ["acct/NuPS3Login"] = HandleNuPs3Login,
             ["acct/PS3Login"] = HandlePs3Login,
             ["acct/NuLogin"] = HandleNuLogin,
@@ -88,7 +102,7 @@ public class FeslHandler
             ["pres/PresenceSubscribe"] = HandlePresenceSubscribe,
             ["pres/SetPresenceStatus"] = HandleSetPresenceStatus,
             ["rank/GetStats"] = HandleGetStats,
-            ["rank/GetStatsForOwners"] = HandleGetStats,
+            ["rank/GetStatsForOwners"] = HandleGetStatsForOwners,
             ["rank/GetTopNAndStats"] = HandleGetTopNAndStats,
             ["rank/GetRankedStats"] = HandleGetRankedStats,
             ["rank/GetRankedStatsForOwners"] = HandleGetRankedStatsForOwners,
@@ -102,8 +116,7 @@ public class FeslHandler
             ["xmsg/ModifySettings"] = AcknowledgeRequest,
             ["mtrx/ReportMetrics"] = AcknowledgeRequest,
             ["rank/ReportMetrics"] = AcknowledgeRequest,
-            ["pnow/ReportMetrics"] = AcknowledgeRequest,
-            ["pnow/Cancel"] = AcknowledgeRequest
+            ["pnow/ReportMetrics"] = AcknowledgeRequest
         }.ToFrozenDictionary();
     }
 
@@ -111,6 +124,7 @@ public class FeslHandler
     {
         try
         {
+            _ct = ct;
             _conn.Initialize(network, clientEndpoint, serverEndpoint, ct);
             await foreach (var packet in _conn.ReceiveAsync(_logger))
             {
@@ -124,6 +138,7 @@ public class FeslHandler
         }
         finally
         {
+            CancelPlayNow();
             await DisposeTimers();
         }
 
@@ -197,6 +212,18 @@ public class FeslHandler
         {
             serverHelloData.Add("customUrl", (_settings.Value.TheaterAddress ?? hostName) + "/customUrl");
         }
+        else if (request["clientString"] == "hl2-ps3")
+        {
+            subDomain = "hl2-2008";
+            partitionId = $"/ps3/{subDomain}";
+            serverHelloData["curTime"] = currentTime.Replace(":", "%3a");
+            serverHelloData["domainPartition.domain"] = "ps3";
+            serverHelloData["domainPartition.subDomain"] = subDomain;
+            serverHelloData["theaterIp"] = _settings.Value.TheaterAddress ?? "hl2-ps3.theater.ea.com";
+            serverHelloData["theaterPort"] = $"{(int)TheaterGamePort.TeamFortress2}";
+            serverHelloData["messengerIp"] = _settings.Value.MessengerAddress ?? "messaging.ea.com";
+            serverHelloData["messengerPort"] = $"{(int)MessengerGamePort.TeamFortress2}";
+        }
 
         var helloPacket = new Packet("fsys", FeslTransmissionType.SinglePacketResponse, request.Id, serverHelloData);
         await _conn.SendPacket(helloPacket);
@@ -244,7 +271,20 @@ public class FeslHandler
 
         // Playgroups (TYPE=P, e.g. BF1943 squads) are lobbies, not games to play in
         var servers = _sharedCache.GetPartitionServers(partitionId).Where(x => x.CanJoin && x.UID != _session.User.UserId && x.Data.GetValueOrDefault("TYPE") != "P").ToArray();
-        if (servers.Length > 0)
+        if (_session.Game == GameId.HL2)
+        {
+            var props = new PlayNowProps(request);
+            if (props["sessionType"] == "resetServer")
+            {
+                CancelPlayNow();
+                _playNowCts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+                _ = SendTeamFortress2Reset(request, props, servers, pnowResult, _playNowCts);
+                return;
+            }
+
+            AddTeamFortress2PlayNowResult(props, pnowResult, servers);
+        }
+        else if (servers.Length > 0)
         {
             var listGames = request["players.0.props.{sessionType}"] == "listServers";
 
@@ -270,7 +310,174 @@ public class FeslHandler
             pnowResult.Add("props.{resultType}", PlayNowResultType.NOSERVER);
         }
 
-        await _conn.SendPacket(new(request.Type, FeslTransmissionType.SinglePacketResponse, request.Id, pnowResult));
+        await _conn.SendPacket(new(request.Type, FeslTransmissionType.SinglePacketResponse, _session?.Game == GameId.HL2 ? 0 : request.Id, pnowResult));
+    }
+
+    private static void AddTeamFortress2PlayNowResult(PlayNowProps props, Dictionary<string, string> pnowResult, GameServerListing[] servers)
+    {
+        var listGames = props["sessionType"] == "listServers";
+
+        var matches = servers.Where(props.Matches).Where(x => x.Data.GetValueOrDefault("JOIN") != "C" || x.ReservedPlayers > 0);
+        if (props["sessionType"] == "resetServer")
+        {
+            matches = servers;
+        }
+        else if (!listGames)
+        {
+            matches = matches
+                .Where(x => x.TheaterConnection is not null && (x.Data.GetValueOrDefault("JOIN") == "O" || x.ReservedPlayers > 0) && !IsFull(x))
+                .OrderByDescending(x => x.ConnectedPlayers.Count)
+                .ThenBy(x => x.StartedAt);
+        }
+
+        var ranked = matches.Select(x => (Server: x, Fit: props.Fit(x))).OrderByDescending(x => x.Fit).ToArray();
+        if (ranked.Length == 0)
+        {
+            pnowResult.Add("props.{}", "1");
+            pnowResult.Add("props.{resultType}", PlayNowResultType.NOSERVER);
+            return;
+        }
+
+        var count = listGames ? ranked.Length : 1;
+        if (int.TryParse(props["maxListServersResult"], out var maxGames) && maxGames > 0) count = Math.Min(count, maxGames);
+
+        pnowResult.Add("props.{}", "2");
+        pnowResult.Add("props.{resultType}", listGames ? PlayNowResultType.LIST : PlayNowResultType.JOIN);
+        pnowResult.Add("props.{games}.[]", $"{count}");
+
+        for (var i = 0; i < count; i++)
+        {
+            var (server, fit) = ranked[i];
+            pnowResult.Add($"props.{{games}}.{i}.fit", fit.ToString("0.###", CultureInfo.InvariantCulture));
+            pnowResult.Add($"props.{{games}}.{i}.gid", $"{server.GID}");
+            pnowResult.Add($"props.{{games}}.{i}.lid", $"{server.LID}");
+        }
+    }
+
+    private async Task SendTeamFortress2Reset(Packet request, PlayNowProps props, GameServerListing[] servers, Dictionary<string, string> pnowResult, CancellationTokenSource cts)
+    {
+        try
+        {
+            var server = await ResetTeamFortress2Server(props, servers, cts.Token);
+            AddTeamFortress2PlayNowResult(props, pnowResult, server is null ? [] : [server]);
+            await _conn.SendPacket(new(request.Type, FeslTransmissionType.SinglePacketResponse, 0, pnowResult));
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            _logger.LogInformation("PlayNow reset cancelled by {Name}", _session?.User.Username);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error in PlayNow reset: {Message}", e.Message);
+        }
+        finally
+        {
+            if (Interlocked.CompareExchange(ref _playNowCts, null, cts) == cts) cts.Dispose();
+        }
+    }
+
+    private async Task<GameServerListing?> ResetTeamFortress2Server(PlayNowProps props, GameServerListing[] servers, CancellationToken ct)
+    {
+        if (_session is null) throw new NotImplementedException();
+
+        if (!int.TryParse(props["hostSetupTimeout"], out var hostSetupTimeout) || hostSetupTimeout <= 0) return null;
+
+        var deadline = DateTimeOffset.Now.AddSeconds(hostSetupTimeout);
+
+        while (DateTimeOffset.Now < deadline)
+        {
+            var reset = new ServerReset($"{_sharedCounters.GetNextTicket()}", _session.User.UserId);
+            var server = servers
+                .Where(x => x.TheaterConnection?.NetworkStream is not null && x.Data.GetValueOrDefault("JOIN") == "C" && x.ConnectedPlayers.IsEmpty && x.ReservedPlayers == 0 && props.CanReset(x))
+                .OrderBy(x => x.StartedAt)
+                .FirstOrDefault(x => x.TryStartReset(reset));
+
+            if (server is null) return null;
+
+            servers = [.. servers.Where(x => x != server)];
+
+            var held = Task.FromResult(DateTimeOffset.Now);
+            var completed = false;
+            try
+            {
+                var response = new Dictionary<string, string>
+                {
+                    ["LID"] = $"{server.LID}",
+                    ["GID"] = $"{server.GID}",
+                    ["RT"] = reset.Ticket,
+                    ["B-maxGameSize"] = $"{server.Data.GetValueOrDefault("MAX-PLAYERS")}",
+                    ["RESERVE-IDS"] = $"{_session.User.UserId}",
+                };
+
+                foreach (var (key, value) in props.Settings())
+                {
+                    response[key] = value;
+                }
+
+                if (server.TheaterConnection is null || !await server.TheaterConnection.SendPacket(new Packet("GRST", TheaterTransmissionType.OkResponse, 0, response)))
+                {
+                    _logger.LogWarning("Failed to send reset {RT} to server {Gid}", reset.Ticket, server.GID);
+                    continue;
+                }
+
+                held = reset.Held.Task.WaitAsync(TimeSpan.FromSeconds(hostSetupTimeout));
+                var bound = TimeSpan.FromSeconds(TheaterHandler.HostTimeoutSeconds);
+                var remaining = deadline - DateTimeOffset.Now;
+                DateTimeOffset expiry;
+                try
+                {
+                    expiry = await reset.Held.Task.WaitAsync(remaining > bound ? bound : remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, ct);
+                }
+                catch (TimeoutException) when (remaining > bound)
+                {
+                    _logger.LogWarning("Server {Gid} did not hold reset {RT}", server.GID, reset.Ticket);
+                    continue;
+                }
+
+                var left = expiry - DateTimeOffset.Now;
+                await reset.Completed.Task.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, ct);
+                completed = true;
+                return server;
+            }
+            catch (Exception e) when (e is TimeoutException || e is OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("Server {Gid} did not complete reset {RT}", server.GID, reset.Ticket);
+                return null;
+            }
+            finally
+            {
+                if (completed) server.EndReset(reset);
+                else _ = EndTeamFortress2Reset(server, reset, held);
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task EndTeamFortress2Reset(GameServerListing server, ServerReset reset, Task held)
+    {
+        await Task.WhenAny(held);
+        server.Reservations.TryRemove(reset.Uid, out _);
+        server.EndReset(reset);
+    }
+
+    private Task HandleCancelPlayNow(Packet request)
+    {
+        CancelPlayNow();
+        return AcknowledgeRequest(request);
+    }
+
+    private void CancelPlayNow()
+    {
+        if (Interlocked.Exchange(ref _playNowCts, null) is not { } cts) return;
+
+        cts.Cancel();
+        cts.Dispose();
+    }
+
+    private static bool IsFull(GameServerListing game)
+    {
+        return int.TryParse(game.Data.GetValueOrDefault("MAX-PLAYERS"), out var maxPlayers) && game.ConnectedPlayers.Count + game.ReservedPlayers >= maxPlayers;
     }
 
     private async Task HandleGetRecord(Packet request)
@@ -329,7 +536,11 @@ public class FeslHandler
         }
 
         IReadOnlyDictionary<string, string> keyResults;
-        if (request["ownerType"] == "11")
+        if (request["ownerType"] == "11" && _session.Game == GameId.HL2)
+        {
+            keyResults = TeamFortress2Constants;
+        }
+        else if (request["ownerType"] == "11")
         {
             // Game-wide values: BF1943 unlocks Coral Sea once global_kills (everyone's kills) reaches 1,000,000
             keyResults = new Dictionary<string, string> { ["global_kills"] = _db.SumStats(_session.PartitionId, "kills").ToString(CultureInfo.InvariantCulture) };
@@ -356,10 +567,54 @@ public class FeslHandler
             var key = keys[i];
 
             responseData.Add($"stats.{i}.key", key);
-            responseData.Add($"stats.{i}.value", keyResults.GetValueOrDefault(key) ?? MissingStatValue);
+            responseData.Add($"stats.{i}.value", keyResults.GetValueOrDefault(key) ?? MissingStat(key));
         }
 
         var packet = new Packet("rank", FeslTransmissionType.SinglePacketResponse, request.Id, responseData);
+        await _conn.SendPacket(packet);
+    }
+
+    private async Task HandleGetStatsForOwners(Packet request)
+    {
+        if (_session?.Game != GameId.HL2)
+        {
+            await HandleGetStats(request);
+            return;
+        }
+
+        var keyCount = ParseCount(request["keys.[]"], MaxStatKeys);
+        var ownerCount = ParseCount(request["owners.[]"], MaxListItems);
+
+        var keys = new string[keyCount];
+        for (var i = 0; i < keyCount; i++)
+        {
+            keys[i] = request.DataDict[$"keys.{i}"];
+        }
+
+        var responseData = new Dictionary<string, string>
+        {
+            { "TXN", request.TXN },
+            { "stats.[]", $"{ownerCount}" }
+        };
+
+        for (var i = 0; i < ownerCount; i++)
+        {
+            var ownerId = request.DataDict.GetValueOrDefault($"owners.{i}.ownerId", string.Empty);
+            var owner = FindStatsOwner(ownerId);
+            var ownerResults = owner is null ? new Dictionary<string, string>() : _db.GetStatsByUser(owner, _session.PartitionId, keys);
+
+            responseData.Add($"stats.{i}.ownerId", ownerId);
+            responseData.Add($"stats.{i}.ownerType", request.DataDict.GetValueOrDefault($"owners.{i}.ownerType", "1"));
+            responseData.Add($"stats.{i}.stats.[]", $"{keyCount}");
+
+            for (var j = 0; j < keyCount; j++)
+            {
+                responseData.Add($"stats.{i}.stats.{j}.key", keys[j]);
+                responseData.Add($"stats.{i}.stats.{j}.value", ownerResults.GetValueOrDefault(keys[j]) ?? MissingStat(keys[j]));
+            }
+        }
+
+        var packet = new Packet(request.Type, FeslTransmissionType.SinglePacketResponse, request.Id, responseData);
         await _conn.SendPacket(packet);
     }
 
@@ -390,7 +645,7 @@ public class FeslHandler
             var key = keys[i];
 
             responseData.Add($"stats.{i}.key", key);
-            responseData.Add($"stats.{i}.value", keyResults.GetValueOrDefault(key) ?? MissingStatValue);
+            responseData.Add($"stats.{i}.value", keyResults.GetValueOrDefault(key) ?? MissingStat(key));
             responseData.Add($"stats.{i}.rank", "-1");
         }
 
@@ -480,8 +735,9 @@ public class FeslHandler
             {
                 var statName = request.DataDict[$"keys.{j}"];
                 responseData.Add($"rankedStats.{i}.rankedStats.{j}.key", statName);
-                responseData.Add($"rankedStats.{i}.rankedStats.{j}.value", ownerResults.GetValueOrDefault(keys[j], MissingStatValue));
-                responseData.Add($"rankedStats.{i}.rankedStats.{j}.rank", "-1");
+                responseData.Add($"rankedStats.{i}.rankedStats.{j}.value", ownerResults.GetValueOrDefault(keys[j]) ?? MissingStat(keys[j]));
+                var rank = owner is not null && statName == TeamFortress2PointsKey && _session.Game == GameId.HL2 ? _db.GetStatRank(owner, _session.PartitionId, statName) : -1;
+                responseData.Add($"rankedStats.{i}.rankedStats.{j}.rank", $"{rank}");
             }
         }
 
@@ -643,6 +899,18 @@ public class FeslHandler
             { "minPingSitesToPing", "0"}
         };
 
+        if (_session?.Game == GameId.HL2)
+        {
+            string[] sites = ["eu-ip", "wc-ip", "ec-ip"];
+            responseData["pingSite.[]"] = $"{sites.Length}";
+            for (var i = 0; i < sites.Length; i++)
+            {
+                responseData.Add($"pingSite.{i}.name", sites[i]);
+                responseData.Add($"pingSite.{i}.addr", i == 0 ? "0.0.0.0" : _conn.LocalAddress);
+                responseData.Add($"pingSite.{i}.type", i == 0 ? "-1" : "0");
+            }
+        }
+
         var packet = new Packet("fsys", FeslTransmissionType.SinglePacketResponse, request.Id, responseData);
         await _conn.SendPacket(packet);
     }
@@ -683,7 +951,9 @@ public class FeslHandler
         {
             { "TXN", request.TXN },
             { "name", name },
-            { "lkey", _session.LKEY }
+            { "lkey", _session.LKEY },
+            { "displayName", name },
+            { "userId", $"{_session.User.UserId}" }
         }));
     }
 
@@ -940,9 +1210,21 @@ public class FeslHandler
         return _db.FindUserById(uid);
     }
 
+    private string MissingStat(string key)
+    {
+        return key == TeamFortress2RatingKey && _session?.Game == GameId.HL2 ? TeamFortress2DefaultRating.ToString("0.0", CultureInfo.InvariantCulture) : MissingStatValue;
+    }
+
     private async Task HandleUpdateStats(Packet request)
     {
         if (_session is null) throw new NotImplementedException();
+
+        if (_session.Game == GameId.HL2 && _sharedCache.GetServerByHostPlayer(_session.User.UserId)?.Data.GetValueOrDefault("B-U-IsRanked") != "Ranked")
+        {
+            _logger.LogWarning("Ignoring stats from {User}: not the host of a ranked game", _session.User.Username);
+            await AcknowledgeRequest(request);
+            return;
+        }
 
         var ownerCount = int.TryParse(request["u.[]"], out _) ? ParseCount(request["u.[]"], MaxListItems) : 1;
 
@@ -960,7 +1242,7 @@ public class FeslHandler
                 continue;
             }
 
-            if (owner.UserId != _session.User.UserId && !_sharedCache.GetPartitionServers(_session.PartitionId).Any(x => x.UID == _session.User.UserId && x.ConnectedPlayers.ContainsKey(owner.UserId)))
+            if (owner.UserId != _session.User.UserId && !_sharedCache.GetPartitionServers(_session.PartitionId).Any(x => x.UID == _session.User.UserId && (x.ConnectedPlayers.ContainsKey(owner.UserId) || _session.Game == GameId.HL2 && x.JoinedPlayers.ContainsKey(owner.UserId))))
             {
                 _logger.LogWarning("Ignoring {Owner} stats, not in game hosted by {Sender}", owner.Username, _session.User.Username);
                 continue;

@@ -28,7 +28,7 @@ Battlefield Bad Company 2  | COOP Only     | Requires Onslaught DLC. No PvP mult
 1. Enable UPNP
 1. Set `IP/Hosts switches` to the following:
 
-> `theater.ps3.arcadia=152.53.15.83&&bfbc2-ps3.fesl.ea.com=152.53.15.83&&beach-ps3.fesl.ea.com=152.53.15.83&&mercs2-ps3.fesl.ea.com=152.53.15.83&&mohair-ps3.fesl.ea.com=152.53.15.83&&lotr-pandemic-ps3.fesl.ea.com=152.53.15.83&&godfather2-ps3.fesl.ea.com=152.53.15.83`
+> `theater.ps3.arcadia=152.53.15.83&&bfbc2-ps3.fesl.ea.com=152.53.15.83&&beach-ps3.fesl.ea.com=152.53.15.83&&mercs2-ps3.fesl.ea.com=152.53.15.83&&mohair-ps3.fesl.ea.com=152.53.15.83&&lotr-pandemic-ps3.fesl.ea.com=152.53.15.83&&godfather2-ps3.fesl.ea.com=152.53.15.83&&hl2-ps3.fesl.ea.com=152.53.15.83&&hl2-ps3.theater.ea.com=152.53.15.83&&messaging.ea.com=152.53.15.83`
 
 ## PS3 Configuration
 
